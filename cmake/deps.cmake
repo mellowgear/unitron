@@ -45,13 +45,17 @@ FetchContent_Declare(json
 
 # NgpCraft (MIT, by tixul): the NGPC emulator core behind `unitron play` (docs/play.md).
 # Only its C++ core (cpp/) is built, statically, plus its high-level BIOS image
-# (hle_bios/bios_hle.bin), which unitron embeds. Pinned commit, with one local fix applied
-# (cmake/patches/ngpcraft-rld-rrd.patch: the RLD/RRD instructions) until it is upstream.
+# (hle_bios/bios_hle.bin), which unitron embeds. Pinned commit, with three local patches:
+# cmake/patches/ngpcraft-rld-rrd.patch (the RLD/RRD instructions, until it is upstream),
+# cmake/patches/ngpcraft-record-regs.patch (registers before/after in each record, for the trace) and
+# cmake/patches/ngpcraft-dac-log.patch (the main CPU's DAC writes in the APU write log, kind 2).
+# The patch step first restores the pinned files, so it can run again on a tree patched before.
 FetchContent_Declare(ngpcraft
                      GIT_REPOSITORY https://github.com/Tixul/Ngpcraft_emulator.git
                      GIT_TAG 93b1fd6
                      GIT_SHALLOW FALSE
-                     PATCH_COMMAND git apply --whitespace=nowarn ${CMAKE_CURRENT_LIST_DIR}/patches/ngpcraft-rld-rrd.patch
+                     PATCH_COMMAND git checkout -- .
+                     COMMAND git apply --whitespace=nowarn ${CMAKE_CURRENT_LIST_DIR}/patches/ngpcraft-rld-rrd.patch ${CMAKE_CURRENT_LIST_DIR}/patches/ngpcraft-record-regs.patch ${CMAKE_CURRENT_LIST_DIR}/patches/ngpcraft-dac-log.patch
                      UPDATE_DISCONNECTED TRUE
                      SOURCE_SUBDIR do-not-add   # we build its sources ourselves (CMakeLists.txt)
                      EXCLUDE_FROM_ALL)

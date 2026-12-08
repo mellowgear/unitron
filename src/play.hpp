@@ -15,10 +15,21 @@ struct ngpc_machine;   // the core's handle (ngpc_t in ngpc_core.h)
 
 namespace unitron::play {
 
+class Watcher;
+
 // The joypad byte the BIOS hands the game (SysWork 0x6F82 is filled from it): bit masks.
 enum : uint8_t { PAD_U = 0x01, PAD_D = 0x02, PAD_L = 0x04, PAD_R = 0x08, PAD_A = 0x10, PAD_B = 0x20, PAD_O = 0x40 };
 
 enum class Lang { Japanese = 0, English = 1 };
+
+// A memory write made by a route's `poke`: at `frame` (frames since power-on), `size` bytes at
+// `addr`, `value` little-endian. States carry them (header `pokes`) so a replay can redo them.
+struct Poke {
+    uint64_t frame;
+    uint32_t addr;
+    int size;
+    uint64_t value;
+};
 
 struct Fault {
     uint64_t frame;
@@ -42,6 +53,13 @@ struct Trace {
     std::map<uint32_t, uint32_t> pointer_reads;
     // work RAM (0x4000-0x6FFF) accesses: key (address << 32 | PC) -> count
     std::unordered_map<uint64_t, uint32_t> ram_reads, ram_writes;
+    // register profile: PC -> times run (saturating) and, for XWA..XIZ (current bank), the AND
+    // and OR of the value before (v[r][0], v[r][1]) and after (v[r][2], v[r][3]) it ran
+    struct RegProf {
+        uint32_t count = 0;
+        uint32_t v[7][4];
+    };
+    std::unordered_map<uint32_t, RegProf> regs;
 
     void init(const Bytes& rom);            // empty trace for this ROM
     void merge(const Trace& o);
@@ -63,7 +81,18 @@ public:
     // Record into t while playing (nullptr = off). Traced play is the same game, frame for frame:
     // only what the core reports per instruction is kept.
     void set_trace(Trace* t) { trace_ = t; }
+    // Stop on c's PC breakpoints while playing and let it read the machine there (play capture, play
+    // calls; nullptr = off). Takes the place of the trace while on. Same game, frame for frame: only
+    // PC breakpoints and logs are armed.
+    void set_capture(Watcher* c);
+    ngpc_machine* handle() const { return h_; }
     void press(uint8_t mask, uint32_t hold = 5, uint32_t release = 8) { step(mask, hold); step(0, release); }
+    // Write size (1, 2 or 4) bytes of value (little-endian) at addr now, and record it at this frame.
+    void poke(uint32_t addr, int size, uint64_t value);
+    // Redo these pokes when play reaches their frame (a poke already in pokes() is not recorded twice).
+    void schedule_pokes(const std::vector<Poke>& p) { sched_ = p; }
+    const std::vector<Poke>& pokes() const { return pokes_; }
+    void flush_pokes();                             // apply scheduled pokes due at the current frame
     void seq(const std::string& tokens);            // see parse_seq
 
     uint64_t frame() const;                         // frames since power-on (sum of the log)
@@ -88,6 +117,7 @@ private:
     Lang lang_;
     InputLog log_;
     std::vector<Fault> faults_;
+    std::vector<Poke> pokes_, sched_;
     Trace* trace_ = nullptr;
     struct Decoded {
         uint8_t raw[8];
@@ -97,6 +127,9 @@ private:
     };
     std::map<uint32_t, Decoded> decoded_;   // decode cache for the trace, by PC
     int traced_frame_pc(uint32_t& stop_pc); // one frame in records mode; returns the stop status
+    Watcher* capture_ = nullptr;
+    int captured_frame_pc(uint32_t& stop_pc); // one frame stopping on the capture breakpoints
+    uint32_t capture_stopped_pc_ = 0xFFFFFFFFu;  // the capture PC the CPU is resting on, if any
 };
 
 // Load a state file into a new machine (powered on, then the saved state put back).
@@ -108,6 +141,10 @@ Machine* load_state(const Bytes& rom, const std::string& path);
 //   aN bN oN uN dN lN rN   hold that button N frames (no release)
 // Returns (mask, frames) runs. Throws std::runtime_error on a bad token.
 InputLog parse_seq(const std::string& tokens);
+
+// ADDR[.w|.l]=VALUE (ADDR hex, VALUE decimal or 0x hex; .b/.w/.l = 1/2/4 bytes, default 1) for `poke`.
+// frame is left 0. Throws std::runtime_error.
+Poke parse_poke(const std::string& s);
 
 // A RAM condition for `play run --until`: ADDR[.w|.l]OP VALUE, OP one of == != < > <= >=, ADDR in
 // hex, VALUE decimal or 0x hex; .w/.l read 2/4 bytes little-endian (default 1). Example: 4186==0.
@@ -136,6 +173,10 @@ std::string trace_report(const Bytes& rom, const Trace& t, const Bytes& coverage
 
 // Who read and wrote work RAM lo..hi (inclusive), per address: PCs with counts. `syms` (address ->
 // name, e.g. from `unitron asm --sym`) shows each PC as name+offset of the nearest symbol below it.
+// Register profile of the PCs lo..hi, readable; regs_tsv: every PC, one tab-separated line each
+// (pc, count, then per register before AND, before OR, after AND, after OR, all hex).
+std::string regs_report(const Trace& t, uint32_t lo, uint32_t hi, const std::map<uint32_t, std::string>& syms);
+std::string regs_tsv(const Trace& t, uint32_t lo, uint32_t hi);
 std::string ram_report(const Trace& t, uint32_t lo, uint32_t hi, const std::map<uint32_t, std::string>& syms);
 
 // What is left to name: every work RAM address the trace saw read or written, against `names`

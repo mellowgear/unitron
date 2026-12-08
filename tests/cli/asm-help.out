@@ -1,4 +1,4 @@
-usage: unitron asm [-h] [-o OUTPUT] [-I INCLUDE] [-D DEFINE] [--origin ORIGIN] [--size SIZE] [--fill FILL] [--place SECTION=ADDR] [--lcf FILE] [--data-base DATA_BASE] [--code-base CODE_BASE] [--no-link] [--no-mpp] [--strict] [--sym SYM] [-H] [-O LEVEL] [-M FILE] [-MG] [-MP] [-MT TARGET] sources [sources ...]
+usage: unitron asm [-h] [-o OUTPUT] [-I INCLUDE] [-D DEFINE] [--origin ORIGIN] [--size SIZE] [--fill FILL] [--place SECTION=ADDR] [--lcf FILE] [--data-base DATA_BASE] [--code-base CODE_BASE] [--no-link] [--no-mpp] [--strict] [--sym SYM] [--line-map FILE] [-H] [-O LEVEL] [-M FILE] [-MG] [-MP] [-MT TARGET] sources [sources ...]
 
 assemble (and link) asm900 sources into a raw image
 
@@ -21,6 +21,7 @@ options:
   --no-mpp	skip the macro preprocessor
   --strict	enforce asm900's include limits
   --sym SYM	write a symbol file (address name)
+  --line-map FILE	write where each source line's bytes are: file, line, address, size, kind (tab-separated)
   -H	also accept suffixed numbers (1234H, 101B, 17O/17Q, 99D), as asm900 -H
   -O LEVEL	j/cal: -O1 (default) shortest jr/jrl/jp and calr/call; -O0 always jp/call (asm900 -O)
   -M FILE	write a make dependency file (- = stdout) listing every file read; without -o only the includes are read

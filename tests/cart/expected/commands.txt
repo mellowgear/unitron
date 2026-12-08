@@ -34,10 +34,10 @@ stdout
 200064  f1 b8 6f 60              ld (0x6FB8),XWA
 200068  06 00                    ei 0
 20006A  1d 90 05 20              call 0x200590
-20006E  1d b6 05 20              call 0x2005B6
+20006E  1d b9 05 20              call 0x2005B9
 200072  44 64 05 20 00           ld XIX,0x200564
 200077  45 0a 92 00 00           ld XIY,0x920A
-20007C  1d 3d 06 20              call 0x20063D
+20007C  1d 40 06 20              call 0x200640
 200080  f1 02 40 00 00           ldb (0x4002),0
 200085  c1 01 40 21              ld A,(0x4001)
 200089  c1 00 40 f1              cp A,(0x4000)
@@ -84,7 +84,7 @@ stdout
 20010E  21 00                    ld A,0
 200110  f1 05 40 41              ld (0x4005),A
 200114  14                       push A
-200115  1d b1 05 20              call 0x2005B1
+200115  1d b4 05 20              call 0x2005B4
 stderr
 $ dis cart.ngp --start 0x200580 --count 40
 exit 0
@@ -112,28 +112,28 @@ stdout
 2005A9  0e                       ret
 2005AA  f0 bc 41                 ld (0xBC),A
 2005AD  08 ba 01                 ldb (0xBA),1
-2005B0  0e                       ret
-2005B1  f1 de 70 41              ld (0x70DE),A
-2005B5  0e                       ret
-2005B6  f1 02 80 00 00           ldb (0x8002),0
-2005BB  f1 03 80 00 00           ldb (0x8003),0
-2005C0  f1 04 80 00 a0           ldb (0x8004),0xA0
-2005C5  f1 05 80 00 98           ldb (0x8005),0x98
-2005CA  42 80 82 00 00           ld XDE,0x8280
-2005CF  43 0c 03 20 00           ld XHL,0x20030C
-2005D4  d9 ac                    ld BC,4
-2005D6  93 11                    ldirw (XDE+),(XHL+)
-2005D8  42 e0 83 00 00           ld XDE,0x83E0
-2005DD  43 0c 03 20 00           ld XHL,0x20030C
-2005E2  d9 a9                    ld BC,1
-2005E4  93 11                    ldirw (XDE+),(XHL+)
-2005E6  42 00 a0 00 00           ld XDE,0xA000
-2005EB  43 14 03 20 00           ld XHL,0x200314
+2005B0  f0 a2 41                 ld (0xA2),A
+2005B3  0e                       ret
+2005B4  f1 de 70 41              ld (0x70DE),A
+2005B8  0e                       ret
+2005B9  f1 02 80 00 00           ldb (0x8002),0
+2005BE  f1 03 80 00 00           ldb (0x8003),0
+2005C3  f1 04 80 00 a0           ldb (0x8004),0xA0
+2005C8  f1 05 80 00 98           ldb (0x8005),0x98
+2005CD  42 80 82 00 00           ld XDE,0x8280
+2005D2  43 0c 03 20 00           ld XHL,0x20030C
+2005D7  d9 ac                    ld BC,4
+2005D9  93 11                    ldirw (XDE+),(XHL+)
+2005DB  42 e0 83 00 00           ld XDE,0x83E0
+2005E0  43 0c 03 20 00           ld XHL,0x20030C
+2005E5  d9 a9                    ld BC,1
+2005E7  93 11                    ldirw (XDE+),(XHL+)
+2005E9  42 00 a0 00 00           ld XDE,0xA000
 stderr
 $ dis cart.ngp -o src
 exit 0
 stdout
-wrote src/main.asm: 209 instructions (0 as db), 32098 data bytes, 9 sections
+wrote src/main.asm: 210 instructions (0 as db), 32095 data bytes, 9 sections
 stderr
 $ asm src/main.asm -o src.ngp --origin 0x200000 --size 0x8000
 exit 0
@@ -145,7 +145,7 @@ src/main.asm: 0 branches to a bare number
 $ dis cart.ngp -o src_hints --hints hints.txt
 exit 0
 stdout
-wrote src_hints/main.asm: 199 instructions (0 as db), 32114 data bytes, 5 sections
+wrote src_hints/main.asm: 200 instructions (0 as db), 32111 data bytes, 5 sections
 stderr
 $ asm src_hints/main.asm -o src_hints.ngp --origin 0x200000 --size 0x8000
 exit 0
@@ -169,7 +169,7 @@ src_nosweep/main.asm: 0 branches to a bare number
 $ dis cart.ngp -o src_names --hints hints.txt --names cart.sym
 exit 0
 stdout
-wrote src_names/main.asm: 199 instructions (0 as db), 32114 data bytes, 5 sections
+wrote src_names/main.asm: 200 instructions (0 as db), 32111 data bytes, 5 sections
 stderr
 names cart.sym: 40 labels, 30 outside the ROM, 0 not at an instruction or data start, 185 hardware names skipped
 $ asm src_names/main.asm -o src_names.ngp --origin 0x200000 --size 0x8000
@@ -182,12 +182,12 @@ src_names/main.asm: 0 branches to a bare number
 $ roundtrip cart.ngp
 exit 0
 stdout
-OK: 209 instructions (0 as db), 32098 data bytes; sha1 8ef4e5c56bcf3fc1dab680bd8eb81f905bb272f4
+OK: 210 instructions (0 as db), 32095 data bytes; sha1 708694a307fe25b6210a47dd68daa83347cb3401
 stderr
 $ roundtrip cart.ngp --hints hints.txt
 exit 0
 stdout
-OK: 199 instructions (0 as db), 32114 data bytes; sha1 8ef4e5c56bcf3fc1dab680bd8eb81f905bb272f4
+OK: 200 instructions (0 as db), 32111 data bytes; sha1 708694a307fe25b6210a47dd68daa83347cb3401
 stderr
 $ z80 dis sound.bin
 exit 0
@@ -479,3 +479,151 @@ exit 0
 stdout
 OK: 81 instructions (0 bytes as DEFB), 83 data bytes; sha1 02bd93284dbdc8726a63e77b55fb94857ae3ed00
 stderr
+$ play capture cart.ngp cap.route -o long.bmtrace --regions regions.txt --tick-pc 200085 --reset-pc 200040 --lever 4003 --counter 4000 --counter-width long --dir play --dump-ticks 5-7 --dump-every 1000
+exit 0
+stdout
+long.bmtrace: 177 records, 1 resets, 0 state starts
+stderr
+$ play capture cart.ngp cap.route -o byte.bmtrace --regions regions.txt --tick-pc 200085 --reset-pc 200040 --lever 4003 --counter 4000 --counter-width byte --dir play --dump-ticks 3-4,10 --dump-every 100 --rtc-addr 4100 --seeds 4100 --psg byte.psg --lines byte.lines
+exit 0
+stdout
+byte.bmtrace: 177 records, 1 resets, 0 state starts
+stderr
+$ play bmtrace info byte.bmtrace
+exit 0
+stdout
+byte.bmtrace: 177 records, 1 runs, 0 lag ticks, 3 sound events
+  version 2, counter width 1, source unitron play capture, tick_pc 200085, regions 1
+  record 0: tick 0 frame 0 flags 1 rtc 00000000000000 seeds 000000000000 counter 0
+  last: tick 176 frame 175
+  VBlanks per tick: 1: 176
+  XSP at the tick PC: 006C00 x177
+stderr
+$ play bmtrace ticks byte.bmtrace --first 1 --count 3
+exit 0
+stdout
+tick 1 frame 0 lever 00 flags 0 seeds 000000000000 counter 1 xsp 006C00
+tick 2 frame 1 lever 00 flags 0 seeds 000000000000 counter 2 xsp 006C00
+tick 3 frame 2 lever 00 flags 0 seeds 000000000000 counter 3 xsp 006C00
+stderr
+$ play bmtrace diff long.bmtrace byte.bmtrace
+exit 0
+stdout
+flags      first differs at record 1 (run tick 1, frame 0)
+counter    first differs at record 1 (run tick 1, frame 0)
+lever      same
+rtc        same
+seeds      same
+sound      same
+xsp        same
+vars       same
+stderr
+$ play bmtrace bytes long.bmtrace.bmdump byte.bmtrace.bmdump --tick 0 --names cart.sym
+exit 0
+stdout
+0 bytes differ
+stderr
+$ play script cart.ngp st.route --dir play
+exit 0
+stdout
+capst: frame 60, faults 0
+stderr
+$ play capture cart.ngp capst.route -o state.bmtrace --regions regions.txt --tick-pc 200085 --reset-pc 200040 --lever 4003 --counter 4000 --counter-width byte --dir play --dump-ticks 0
+exit 0
+stdout
+state.bmtrace: 43 records, 0 resets, 1 state starts
+stderr
+$ play bmtrace ticks state.bmtrace --first 0 --count 2
+exit 0
+stdout
+tick 0 frame 60 lever 00 flags 4 seeds 000000000000 counter 61 xsp 006C00
+tick 1 frame 61 lever 10 flags 0 seeds 000000000000 counter 62 xsp 006C00 BC:06
+stderr
+$ play script cart.ngp poke.route --dir play
+exit 0
+stdout
+poked: frame 30, faults 0
+stderr
+$ play run cart.ngp boot replayed w10 --inputs inputs.json --pokes pokes.json --dir play --no-shots --no-trace
+exit 0
+stdout
+replayed: frame 30, faults 0, coverage 123 instruction addresses
+stderr
+$ play script cart.ngp pokereplay.route --dir play
+exit 0
+stdout
+stderr
+$ play capture cart.ngp capst.route -o raw.bmtrace --regions regions.txt --tick-pc 200085 --reset-pc 200040 --lever 4003 --counter 4000 --counter-width byte --dir play --raw 4000 --raw 4003
+exit 0
+stdout
+raw.bmtrace: 43 records, 0 resets, 1 state starts
+stderr
+$ play bmtrace info raw.bmtrace
+exit 0
+stdout
+raw.bmtrace: 43 records, 1 runs, 0 lag ticks, 1 sound events
+  version 3, counter width 1, source unitron play capture, tick_pc 200085, regions 1
+  raw: 4000 4003
+  record 0: tick 0 frame 60 flags 4 rtc 00000000000000 seeds 000000000000 counter 61
+  last: tick 42 frame 102
+  VBlanks per tick: 1: 42
+  XSP at the tick PC: 006C00 x43
+stderr
+$ play bmtrace ticks raw.bmtrace --first 0 --count 3
+exit 0
+stdout
+tick 0 frame 60 lever 00 flags 4 seeds 000000000000 counter 61 xsp 006C00 raw 3D00
+tick 1 frame 61 lever 10 flags 0 seeds 000000000000 counter 62 xsp 006C00 raw 3E10 BC:06
+tick 2 frame 62 lever 10 flags 0 seeds 000000000000 counter 63 xsp 006C00 raw 3F10
+stderr
+$ play bmtrace diff raw.bmtrace raw.bmtrace
+exit 0
+stdout
+no difference in 43 records
+stderr
+$ play calls cart.ngp cap.route --pc 2005AA --stack 4 --mem 4000-40FF -o sound.bmcalls --dir play
+exit 0
+stdout
+sound.bmcalls: 1 calls, 1 returned
+stderr
+$ play calls cart.ngp cap.route --pc 20019F --max 3 --stack 0 --mem 4000-4003 -o keys.bmcalls --dir play
+exit 0
+stdout
+keys.bmcalls: 3 calls, 3 returned
+stderr
+$ assets extract --manifest cart-assets.json --rom cart.ngp --root cartassets
+exit 0
+stdout
+stderr
+unitron assets: wrote 3 file(s) under cartassets
+$ assets check --manifest cart-assets.json --rom cart.ngp --root cartassets
+exit 0
+stdout
+round trip (decode, encode, compare with the ROM):
+  bin                   1 exact, 0 differ
+  palette               1 exact, 0 differ
+  tiles                 1 exact, 0 differ
+files on disk: 3 encoded, 0 differ from the ROM
+all assets round-trip exactly (0 short)
+stderr
+$ assets encode --manifest cart-assets.json --root cartassets --out cart-assets.cpp --namespace cart --include assets_image.hpp
+exit 0
+stdout
+stderr
+$ gfx frompng cartassets/assets/tiles.png tiles-back.bin --count 37
+exit 0
+stdout
+wrote tiles-back.bin: 37 tiles
+stderr
+compare tiles.bin tiles-back.bin: byte-identical
+$ assets restore --manifest cart-assets.json --rom cart.ngp --root cartassets assets
+exit 0
+stdout
+stderr
+unitron assets: wrote 3 file(s) under cartassets
+$ asm main.asm sound.asm gfx.asm --lcf cart.lcf -I DATA -o cart2.ngp --line-map cart.map --origin 0x200000 --size 0x8000
+exit 0
+stdout
+wrote cart2.ngp: 0x8000 bytes at 0x200000
+stderr
+line map: 309 lines; gfx.asm:88 (include) at Tiles, 592 bytes

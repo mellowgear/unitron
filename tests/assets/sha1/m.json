@@ -1,0 +1,4 @@
+{
+ "rom": {"sha1": "0000000000000000000000000000000000000000", "name": "Test Game"},
+ "assets": [{"name": "Blob", "address": "0x200000", "size": 18, "format": "bin", "path": "assets/blob.bin"}]
+}

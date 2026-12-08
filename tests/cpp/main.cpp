@@ -8,6 +8,8 @@
 //   unitron_tests z80opspace VECTOR_DIR
 //   unitron_tests z80rom VECTOR_DIR UNITRON_EXE   ($UNITRON_ROM and/or $UNITRON_ROM2; skipped when absent)
 //   unitron_tests z80shift
+//   unitron_tests tiles .                        (dedup_tiles: distinct tiles and flips)
+//   unitron_tests capture .                      (play capture: region file, masked CRC, --rtc)
 //   unitron_tests cart CART_DIR UNITRON_EXE      (the test cartridge, tests/cart/; needs no ROM)
 //   unitron_tests cases TESTS_DIR UNITRON_EXE FOLDER[/NAME]...   (tests/asm/, tests/link/, ...; tests/README.md)
 // Append --write to rewrite the expected outputs after a deliberate behavior change.
@@ -27,6 +29,8 @@ int test_lcf(const std::string& dir);
 int test_z80opspace(const std::string& dir, bool write);
 int test_z80rom(const std::string& dir, const std::string& exe, bool write);
 int test_z80shift();
+int test_capture();
+int test_tiles();
 int test_cart(const std::string& dir, const std::string& exe, bool write);
 int test_cases(const std::string& tests_dir, const std::string& exe, const std::vector<std::string>& which, bool write);
 
@@ -49,6 +53,8 @@ int main(int argc, char** argv) {
         if (what == "z80opspace") return test_z80opspace(dir, write);
         if (what == "z80rom") return test_z80rom(dir, exe, write);
         if (what == "z80shift") return test_z80shift();
+        if (what == "capture") return test_capture();
+        if (what == "tiles") return test_tiles();
         if (what == "cart") return test_cart(dir, exe, write);
         if (what == "cases") {
             std::vector<std::string> which;

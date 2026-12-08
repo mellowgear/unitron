@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace unitron {
@@ -240,16 +241,16 @@ int64_t coord(const Json& v, int64_t off) {
     throw std::runtime_error(std::string(LAYOUT_KEY) + ": a position is not a number pair");
 }
 
+}  // namespace
+
 std::string layout_json(int64_t w, int64_t rows, const std::vector<std::pair<int64_t, int64_t>>& pos) {
-    std::string s = "{\"w\":" + itos(w) + ",\"rows\":" + itos(rows) + ",\"pos\":[";
+    std::string s = "{\"w\":" + std::to_string(w) + ",\"rows\":" + std::to_string(rows) + ",\"pos\":[";
     for (size_t i = 0; i < pos.size(); i++) {
         if (i) s += ',';
-        s += '[' + itos(pos[i].first) + ',' + itos(pos[i].second) + ']';
+        s += '[' + std::to_string(pos[i].first) + ',' + std::to_string(pos[i].second) + ']';
     }
     return s + "]}";
 }
-
-}  // namespace
 
 std::vector<Tile> tiles_to_indices(const Bytes& data) {
     std::vector<Tile> out(data.size() / 16);
@@ -556,6 +557,38 @@ Bytes png_palette_words(const Bytes& file, const std::string& path, int64_t colo
         unsigned w = level(c[0]) | level(c[1]) << 4 | level(c[2]) << 8;   // 0x0BGR
         out.push_back(static_cast<uint8_t>(w & 0xFF));
         out.push_back(static_cast<uint8_t>(w >> 8));
+    }
+    return out;
+}
+
+Tile cell_of(const Bytes& pixels, int64_t width, int64_t cx, int64_t cy) {
+    Tile t{};
+    for (int64_t y = 0; y < 8; y++)
+        for (int64_t x = 0; x < 8; x++)
+            t[static_cast<size_t>(y * 8 + x)] = pixels.at(static_cast<size_t>((cy * 8 + y) * width + cx * 8 + x)) & 3;
+    return t;
+}
+
+TileSet dedup_tiles(const std::vector<Tile>& cells) {
+    auto mirror = [](const Tile& t, bool h, bool v) {
+        Tile o{};
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) o[size_t(y * 8 + x)] = t[size_t((v ? 7 - y : y) * 8 + (h ? 7 - x : x))];
+        return o;
+    };
+    TileSet out;
+    std::map<Tile, MapCell> seen;   // every orientation of every kept tile -> how to draw it
+    for (const Tile& c : cells) {
+        auto it = seen.find(c);
+        if (it != seen.end()) {
+            out.cells.push_back(it->second);
+            continue;
+        }
+        const int64_t n = int64_t(out.tiles.size());
+        out.tiles.push_back(c);
+        out.cells.push_back({n, false, false});
+        // the cell drawn flipped: a later cell equal to mirror(c) is tile n with that flip
+        for (int f = 0; f < 4; f++) seen.emplace(mirror(c, f & 1, f & 2), MapCell{n, bool(f & 1), bool(f & 2)});
     }
     return out;
 }

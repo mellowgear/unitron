@@ -1,0 +1,35 @@
+{
+ "format": "test-data-manifest",
+ "rom": {"sha1": "d4486e6546e8c3aba7d80ca8e27e1c4aa1b81d3f", "base": 2097152, "name": "the test image"},
+ "charmap": {"chars": [{"key": "a", "code": 1}], "commands": [{"name": "text", "code": null}, {"name": "done", "code": 0}]},
+ "macros": [
+  {"name": "op_jump", "call": "vm::jump", "params": ["t"], "body": [{"value": 112, "width": 1}, {"param": "t", "width": 2}]},
+  {"name": "op_pushnb", "call": "vm::pushnb", "params": ["v"], "body": [{"value": 11, "width": 1}, {"param": "v", "width": 1}]},
+  {"name": "op_call", "call": "vm::call", "params": ["cmd"], "body": [{"param": "cmd", "width": 1}, {"value": 3, "width": 1}]},
+  {"name": "op_return", "call": "vm::return_", "params": [], "body": [{"value": 119, "width": 1}]},
+  {"name": "triple", "params": ["x"], "body": [{"value": 255, "width": 1}, {"param": "x", "width": 2}]}
+ ],
+ "symbols": [{"name": "Prog", "address": 2097156, "defined": true},
+             {"name": "Prog.code", "address": 2097166, "defined": true},
+             {"name": "Prog.l_0007", "address": 2097173, "defined": true},
+             {"name": "Prog.data", "address": 2097174, "defined": true},
+             {"name": "Fn.a", "address": 2097153, "defined": false},
+             {"name": "Fn.b", "address": 2097155, "defined": false}],
+ "files": [{"path": "prog.cpp", "source": "src/data/prog.asm", "header": []}],
+ "units": [
+  {"name": "Prog", "var": "kProg", "address": 2097156, "size": 19, "file": "prog.cpp", "start_labels": ["Prog"],
+   "items": [
+    {"t": "stmt", "op": "dw", "v": ["d", "at:Prog.data-Prog.code"]},
+    {"t": "stmt", "op": "dl", "v": ["at:Prog.code+2"]},
+    {"t": "stmt", "op": "dw", "v": ["at:Fn.b-Fn.a"], "c": "labels outside the units"},
+    {"t": "label", "name": "Prog.code"},
+    {"t": "stmt", "op": "op_jump", "v": ["label:Prog.l_0007-Prog.code"]},
+    {"t": "stmt", "op": "op_pushnb", "v": ["sd"]},
+    {"t": "stmt", "op": "op_call", "v": ["cpp:vm::ResetScreen"]},
+    {"t": "label", "name": "Prog.l_0007"},
+    {"t": "stmt", "op": "op_return", "v": []},
+    {"t": "label", "name": "Prog.data"},
+    {"t": "stmt", "op": "db", "v": ["d"]}
+   ]}
+ ]
+}

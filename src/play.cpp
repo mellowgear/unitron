@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "capture.hpp"
 #include "decode.hpp"
 #include "embedded.hpp"
 #include "hash.hpp"
@@ -107,11 +108,34 @@ Machine::~Machine() {
     if (h_) ngpc_destroy(h_);
 }
 
+void Machine::poke(uint32_t addr, int size, uint64_t value) {
+    Bytes b(size);
+    for (int i = 0; i < size; i++) b[i] = static_cast<uint8_t>(value >> (8 * i));
+    write(addr, b);
+    Poke p{frame(), addr, size, value};
+    for (auto& q : pokes_)
+        if (q.frame == p.frame && q.addr == p.addr && q.size == p.size && q.value == p.value) return;
+    pokes_.push_back(p);
+}
+
+void Machine::flush_pokes() {
+    if (sched_.empty()) return;
+    const uint64_t f = frame();
+    for (auto& p : sched_)
+        if (p.frame == f) poke(p.addr, p.size, p.value);
+}
+
 void Machine::step(uint8_t mask, uint32_t frames) {
     uint8_t pad = mask & 0x7F;
     for (uint32_t i = 0; i < frames; i++) {
+        flush_pokes();
         ngpc_write_mem(h_, JOY, &pad, 1);
-        if (trace_) {
+        if (capture_) {
+            uint32_t pc = 0;
+            int st = captured_frame_pc(pc);
+            if (!status_ok(st)) faults_.push_back({frame(), st, pc});
+            capture_->end_frame(*this);
+        } else if (trace_) {
             uint32_t pc = 0;
             int st = traced_frame_pc(pc);
             if (!status_ok(st)) faults_.push_back({frame(), st, pc});
@@ -168,6 +192,20 @@ int Machine::traced_frame_pc(uint32_t& stop_pc) {
                 const ngpc_access_t& a = r.writes[k];
                 if (a.address >= 0x4000 && a.address < 0x7000) t.ram_writes[uint64_t{a.address} << 32 | r.pc]++;
             }
+            // register profile
+            {
+                auto [rp, fresh] = t.regs.try_emplace(r.pc);
+                Trace::RegProf& g = rp->second;
+                if (fresh)
+                    for (int q = 0; q < 7; q++) g.v[q][0] = g.v[q][2] = 0xFFFFFFFFu, g.v[q][1] = g.v[q][3] = 0;
+                if (g.count != 0xFFFFFFFFu) g.count++;
+                for (int q = 0; q < 7; q++) {
+                    g.v[q][0] &= r.regs_before[q];
+                    g.v[q][1] |= r.regs_before[q];
+                    g.v[q][2] &= r.regs_after[q];
+                    g.v[q][3] |= r.regs_after[q];
+                }
+            }
             // indirect jump/call: decode each PC once (again if the bytes there changed)
             auto it = decoded_.find(r.pc);
             if (it == decoded_.end() || it->second.len != r.raw_len || std::memcmp(it->second.raw, r.raw, r.raw_len) != 0) {
@@ -181,6 +219,58 @@ int Machine::traced_frame_pc(uint32_t& stop_pc) {
                 it = decoded_.insert_or_assign(r.pc, d).first;
             }
             if (it->second.indirect && r.next_pc != r.pc + it->second.size) t.indirect[r.pc][r.next_pc]++;
+        }
+        if (s.stop_status != NGPC_COUNT_REACHED) {
+            stop_pc = s.stop_pc;
+            return s.stop_status;
+        }
+        if (s.executed == 0 || s.frame_count >= target) break;
+    }
+    return NGPC_COUNT_REACHED;
+}
+
+void Machine::set_capture(Watcher* c) {
+    capture_ = c;
+    if (c) c->attach(*this);
+    else {
+        ngpc_set_breakpoints(h_, nullptr, 0);
+        ngpc_set_write_log(h_, 1, 0);
+        ngpc_set_event_log(h_, 1, 0);
+    }
+}
+
+// One frame, sliced exactly as traced_frame_pc slices it so the run stops on the frame boundary,
+// stopping on each capture breakpoint to let the capture read the machine at that instruction.
+int Machine::captured_frame_pc(uint32_t& stop_pc) {
+    static constexpr uint32_t CYCLES_PER_FRAME = 515 * 199;   // NgpCraft machine.hpp
+    ngpc_summary_t s{};
+    ngpc_run(h_, 0, nullptr, 0, &s);
+    const uint32_t target = s.frame_count + 1;
+    uint32_t budget = FRAME_BUDGET;
+    while (budget > 0) {
+        uint32_t done = s.scanline * 515 + s.timer_hblank_cycles;
+        uint32_t left = done < CYCLES_PER_FRAME ? CYCLES_PER_FRAME - done : 1;
+        uint32_t chunk = std::max<uint32_t>(left / 40, 1);
+        chunk = std::min({chunk, 4096u, budget});
+        // ngpc_run never stops on its first instruction (that is how it resumes from a breakpoint),
+        // so a slice that happens to begin on a capture PC would run past it: catch that here,
+        // unless this is the PC the last slice stopped on.
+        {
+            ngpc_cpu_t cpu{};
+            ngpc_get_cpu(h_, &cpu);
+            if (cpu.pc != capture_stopped_pc_ && capture_->is_break_pc(cpu.pc)) {
+                capture_stopped_pc_ = cpu.pc;
+                capture_->on_break(*this, cpu.pc);
+            }
+        }
+        ngpc_run(h_, chunk, nullptr, 0, &s);
+        budget -= s.executed;
+        if (s.executed > 0) capture_stopped_pc_ = 0xFFFFFFFFu;
+        if (s.stop_status == NGPC_BREAKPOINT) {
+            capture_stopped_pc_ = s.stop_pc;
+            capture_->on_break(*this, s.stop_pc);
+            if (s.frame_count >= target) break;
+            continue;
         }
         if (s.stop_status != NGPC_COUNT_REACHED) {
             stop_pc = s.stop_pc;
@@ -239,6 +329,11 @@ void Machine::save(const std::string& path, const std::string& name, const std::
     nlohmann::json lg = nlohmann::json::array();
     for (auto& r : log_) lg.push_back({r.first, r.second});
     j["inputs"] = lg;
+    if (!pokes_.empty()) {
+        nlohmann::json pk = nlohmann::json::array();
+        for (auto& p : pokes_) pk.push_back({p.frame, p.addr, p.size, p.value});
+        j["pokes"] = pk;
+    }
     nlohmann::json fl = nlohmann::json::array();
     for (auto& f : faults_) fl.push_back({f.frame, f.status, f.pc});
     j["faults"] = fl;
@@ -319,6 +414,8 @@ Machine* load_state(const Bytes& rom, const std::string& path) {
             m->write(a, get_blob(b, at));
         }
         for (auto& r : j.at("inputs")) m->log_.push_back({r[0].get<uint8_t>(), r[1].get<uint32_t>()});
+        if (j.contains("pokes"))
+            for (auto& p : j.at("pokes")) m->pokes_.push_back({p[0].get<uint64_t>(), p[1].get<uint32_t>(), p[2].get<int>(), p[3].get<uint64_t>()});
         for (auto& f : j.at("faults")) m->faults_.push_back({f[0].get<uint64_t>(), f[1].get<int>(), f[2].get<uint32_t>()});
     } catch (...) {
         delete m;
@@ -338,6 +435,7 @@ void Trace::init(const Bytes& rom) {
     pointer_reads.clear();
     ram_reads.clear();
     ram_writes.clear();
+    regs.clear();
 }
 
 void Trace::merge(const Trace& o) {
@@ -352,13 +450,27 @@ void Trace::merge(const Trace& o) {
     for (auto& kv : o.pointer_reads) pointer_reads.insert(kv);
     for (auto& [k, n] : o.ram_reads) ram_reads[k] += n;
     for (auto& [k, n] : o.ram_writes) ram_writes[k] += n;
+    for (auto& [pc, g] : o.regs) {
+        auto [it, fresh] = regs.try_emplace(pc, g);
+        if (fresh) continue;
+        RegProf& m = it->second;
+        m.count = static_cast<uint32_t>(std::min<uint64_t>(0xFFFFFFFFu, uint64_t{m.count} + g.count));
+        for (int q = 0; q < 7; q++) {
+            m.v[q][0] &= g.v[q][0];
+            m.v[q][1] |= g.v[q][1];
+            m.v[q][2] &= g.v[q][2];
+            m.v[q][3] |= g.v[q][3];
+        }
+    }
 }
 
 // trace.bin: "UNTRACE" 1, then u32 blobs: JSON header {rom_sha1, rom_size, frames}, reader
 // (u32 per ROM byte), nread (u16 per ROM byte), indirect (u32 site, u32 count, then count x
 // (u32 target, u32 times)), pointer_reads (u32 address, u32 value pairs).
 // Version 2 adds ram_reads and ram_writes: (u32 address, u32 PC, u32 count) triples.
-static const char TMAGIC[8] = {'U', 'N', 'T', 'R', 'A', 'C', 'E', 2};
+// Version 3 adds the register profile: records of u32 PC, u32 count, then 7 x (before AND,
+// before OR, after AND, after OR) for XWA..XIZ. Version 2 files load with an empty profile.
+static const char TMAGIC[8] = {'U', 'N', 'T', 'R', 'A', 'C', 'E', 3};
 
 void Trace::save(const std::string& path) const {
     nlohmann::json j{{"rom_sha1", rom_sha1}, {"rom_size", reader.size()}, {"frames", frames}};
@@ -387,13 +499,25 @@ void Trace::save(const std::string& path) const {
         for (auto& [k, n] : sorted) put_u32(b, static_cast<uint32_t>(k >> 32)), put_u32(b, static_cast<uint32_t>(k)), put_u32(b, n);
         put_blob(out, b.data(), b.size());
     }
+    std::map<uint32_t, const RegProf*> sorted;
+    for (auto& [pc, g] : regs) sorted[pc] = &g;
+    b.clear();
+    for (auto& [pc, g] : sorted) {
+        put_u32(b, pc);
+        put_u32(b, g->count);
+        for (int q = 0; q < 7; q++)
+            for (int k = 0; k < 4; k++) put_u32(b, g->v[q][k]);
+    }
+    put_blob(out, b.data(), b.size());
     write_bytes(path, out);
 }
 
 bool Trace::load(const std::string& path, const Bytes& rom) {
     Bytes b;
     if (!read_bytes_opt(path, b)) return false;
-    if (b.size() < 8 || std::memcmp(b.data(), TMAGIC, 8) != 0) throw std::runtime_error("play: " + path + " is not a unitron play trace");
+    if (b.size() < 8 || std::memcmp(b.data(), TMAGIC, 7) != 0 || b[7] < 2 || b[7] > TMAGIC[7])
+        throw std::runtime_error("play: " + path + " is not a unitron play trace (or one of an older version)");
+    const int version = b[7];
     size_t at = 8;
     Bytes h = get_blob(b, at);
     auto j = nlohmann::json::parse(std::string(h.begin(), h.end()));
@@ -425,6 +549,17 @@ bool Trace::load(const std::string& path, const Bytes& rom) {
         while (k < x.size()) {
             uint64_t a = get_u32(x, k), pc = get_u32(x, k);
             (*m)[a << 32 | pc] = get_u32(x, k);
+        }
+    }
+    if (version >= 3) {
+        Bytes x = get_blob(b, at);
+        k = 0;
+        while (k + 30 * 4 <= x.size()) {
+            uint32_t pc = get_u32(x, k);
+            RegProf& g = regs[pc];
+            g.count = get_u32(x, k);
+            for (int q = 0; q < 7; q++)
+                for (int e = 0; e < 4; e++) g.v[q][e] = get_u32(x, k);
         }
     }
     return true;
@@ -545,6 +680,53 @@ std::string trace_report(const Bytes& rom, const Trace& t, const Bytes& coverage
     return out;
 }
 
+static const char* const REGNAMES[7] = {"XWA", "XBC", "XDE", "XHL", "XIX", "XIY", "XIZ"};
+
+std::string regs_report(const Trace& t, uint32_t lo, uint32_t hi, const std::map<uint32_t, std::string>& syms) {
+    std::map<uint32_t, const Trace::RegProf*> sorted;
+    for (auto& [pc, g] : t.regs)
+        if (pc >= lo && pc <= hi) sorted[pc] = &g;
+    std::string out;
+    char buf[160];
+    for (auto& [pc, g] : sorted) {
+        std::string name;
+        if (!syms.empty()) {
+            auto it = syms.upper_bound(pc);
+            if (it != syms.begin()) {
+                --it;
+                std::snprintf(buf, sizeof buf, " %s+%X", it->second.c_str(), pc - it->first);
+                name = buf;
+            }
+        }
+        out += h6(pc) + name + "  x" + std::to_string(g->count) + "\n";
+        out += "       before AND  before OR   after AND   after OR\n";
+        for (int q = 0; q < 7; q++) {
+            std::snprintf(buf, sizeof buf, "  %s  %08X    %08X    %08X    %08X\n", REGNAMES[q], g->v[q][0], g->v[q][1], g->v[q][2], g->v[q][3]);
+            out += buf;
+        }
+    }
+    if (sorted.empty()) out += "no instruction in " + h6(lo) + "-" + h6(hi) + " ran while traced\n";
+    return out;
+}
+
+std::string regs_tsv(const Trace& t, uint32_t lo, uint32_t hi) {
+    std::map<uint32_t, const Trace::RegProf*> sorted;
+    for (auto& [pc, g] : t.regs)
+        if (pc >= lo && pc <= hi) sorted[pc] = &g;
+    std::string out = "pc\tcount";
+    for (auto* n : REGNAMES)
+        for (auto* k : {"_before_and", "_before_or", "_after_and", "_after_or"}) out += std::string("\t") + n + k;
+    out += "\n";
+    char buf[16];
+    for (auto& [pc, g] : sorted) {
+        out += h6(pc) + "\t" + std::to_string(g->count);
+        for (int q = 0; q < 7; q++)
+            for (int k = 0; k < 4; k++) std::snprintf(buf, sizeof buf, "\t%08X", g->v[q][k]), out += buf;
+        out += "\n";
+    }
+    return out;
+}
+
 std::string ram_report(const Trace& t, uint32_t lo, uint32_t hi, const std::map<uint32_t, std::string>& syms) {
     auto where = [&](uint32_t pc) {
         std::string s = h6(pc);
@@ -584,6 +766,32 @@ std::string ram_report(const Trace& t, uint32_t lo, uint32_t hi, const std::map<
     }
     if (out.empty()) out = "no reads or writes of that range in the trace\n";
     return out;
+}
+
+Poke parse_poke(const std::string& s) {
+    Poke p{0, 0, 1, 0};
+    size_t eq = s.find('=');
+    std::string lhs = s.substr(0, eq);
+    try {
+        if (eq == std::string::npos) throw std::runtime_error("");
+        size_t dot = lhs.find('.');
+        if (dot != std::string::npos) {
+            std::string w = lhs.substr(dot + 1);
+            p.size = w == "w" ? 2 : w == "l" ? 4 : w == "b" ? 1 : 0;
+            if (!p.size) throw std::runtime_error("");
+            lhs = lhs.substr(0, dot);
+        }
+        size_t used = 0;
+        p.addr = static_cast<uint32_t>(std::stoul(lhs, &used, 16));
+        if (used != lhs.size() || lhs.empty()) throw std::runtime_error("");
+        std::string rhs = s.substr(eq + 1);
+        p.value = std::stoull(rhs, &used, 0);
+        if (used != rhs.size()) throw std::runtime_error("");
+        if (p.size < 8 && (p.value >> (8 * p.size))) throw std::runtime_error("");
+    } catch (...) {
+        throw std::runtime_error("play: bad poke '" + s + "' (ADDR[.w|.l]=VALUE, e.g. 4F8E.l=0x99999999)");
+    }
+    return p;
 }
 
 Cond parse_cond(const std::string& s) {

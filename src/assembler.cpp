@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <set>
+#include <tuple>
 
 #include "lcf.hpp"
 #include "line.hpp"
@@ -1296,6 +1297,35 @@ std::vector<Assembler::SymDef> Assembler::symbol_defs() {
             } catch (...) {
             }
             out.push_back(std::move(s));
+        }
+    return out;
+}
+
+std::vector<Assembler::LineSpan> Assembler::line_map() {
+    std::vector<LineSpan> out;
+    // the open span of each (file, line, include?) in the current section: extended while the
+    // next item of that line starts where it ends
+    std::map<std::tuple<std::string, int, bool>, size_t> open;
+    auto add = [&](const std::string& file, int line, bool inc, int64_t addr, int64_t size) {
+        auto key = std::make_tuple(file, line, inc);
+        auto it = open.find(key);
+        if (it != open.end() && out[it->second].addr + out[it->second].size == addr) {
+            out[it->second].size += size;
+            return;
+        }
+        open[key] = out.size();
+        out.push_back({file, line, addr, size, inc});
+    };
+    for (auto& mp : modules_)
+        for (auto& sp : mp->sections) {
+            open.clear();
+            for (auto& ip : sp->items) {
+                const Item& it = *ip;
+                if (it.where.none) continue;
+                int64_t addr = sp->base + it.off;
+                for (auto& c : it.where.chain) add(c.file, c.line, true, addr, it.size);
+                add(it.where.file, it.where.line, false, addr, it.size);
+            }
         }
     return out;
 }

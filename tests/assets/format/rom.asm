@@ -1,0 +1,19 @@
+; rom.asm: a small image with one asset of each built-in format (tests/assets/roundtrip.cmd)
+$maximum
+r_data	section	romdata abs=0x200000
+Blob:	db	"unitron assets", 0, 1, 2, 3	; bin
+Pals:	dw	0x0FFF, 0x0AAA, 0x0555, 0x0000	; palette: two palettes of 4 colours
+	dw	0x000F, 0x00F0, 0x0F00, 0x0FF0
+; tiles: 3 tiles, 2bpp, 8 rows of u16 each (pixel 0 in bits 15-14)
+Tiles:	dfw	8, 0x0000			; tile 0: blank
+	dw	0xFFFF, 0xC003, 0xC003, 0xC003, 0xC003, 0xC003, 0xC003, 0xFFFF	; tile 1: a frame
+	dw	0x1B1B, 0x1B1B, 0x1B1B, 0x1B1B, 0x1B1B, 0x1B1B, 0x1B1B, 0x1B1B	; tile 2: stripes 0123
+; counted tiles: u16 count, then the tiles
+Counted:	dw	2
+	dw	0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA
+	dw	0xF00F, 0x0FF0, 0xF00F, 0x0FF0, 0xF00F, 0x0FF0, 0xF00F, 0x0FF0
+; a 3x2 tile map (wh8): entries are tile code + palette << 9; code n is sheet tile n-1
+Map:	db	3, 2
+	dw	0x0003, 0x0201, 0x0000
+	dw	0x0002, 0x0000, 0x0203
+	end

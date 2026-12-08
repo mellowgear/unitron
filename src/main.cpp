@@ -18,11 +18,16 @@
 #include <nlohmann/json.hpp>
 
 #include "assembler.hpp"
+#include "assets.hpp"
+#include "dataunits.hpp"
 #include "bin2db.hpp"
 #include "charmap.hpp"
 #include "lsp.hpp"
 #include "hash.hpp"
 #include "mpp.hpp"
+#include "bmtrace.hpp"
+#include "calls.hpp"
+#include "capture.hpp"
 #include "play.hpp"
 #include "tiles.hpp"
 #include "util.hpp"
@@ -357,6 +362,14 @@ int cmd_asm(const Parser& p, const Args& a) {
         for (auto& kv : syms) s += hexs(kv.second & 0xFFFFFFFFLL, 6) + " " + kv.first + "\n";
         write_text(a.get("sym"), s);
     }
+    if (a.has("line_map")) {
+        // FILE LINE ADDR SIZE KIND, tab-separated: KIND is line or include (docs/language.md)
+        std::string s;
+        for (auto& l : as.line_map())
+            s += l.file + "\t" + dec(l.line) + "\t" + hexs(l.addr & 0xFFFFFFFFLL, 6) + "\t" + dec(l.size) + "\t" +
+                 (l.include ? "include" : "line") + "\n";
+        write_text(a.get("line_map"), s);
+    }
     return 0;
 }
 
@@ -675,7 +688,7 @@ Pos P(std::string dest, char nargs = 1, std::string help = "") {
 }
 
 // ---- unitron play (docs/play.md): a headless NGPC on the NgpCraft core
-const char* PLAY_USAGE = "usage: unitron play [-h] {run,script,shot,tiles,montage,trace,hints} ...\n";
+const char* PLAY_USAGE = "usage: unitron play [-h] {run,script,capture,calls,bmtrace,shot,tiles,montage,trace,hints} ...\n";
 
 int cmd_play(std::vector<std::string> rest) {
     namespace pl = unitron::play;
@@ -684,6 +697,9 @@ int cmd_play(std::vector<std::string> rest) {
             << PLAY_USAGE << "\nplay a ROM headlessly to map it: states, input sequences, screenshots\n\n"
             << "    run                 load a state (or boot), play input sequences, screenshot after each, save a new state\n"
             << "    script              play a route file: inputs, waits on RAM conditions, checks, saves (deterministic)\n"
+            << "    capture             play a route file and write one record per logic tick (region hashes, sound commands)\n"
+            << "    calls               play a route file and record each call of one routine: memory, registers and stack at entry and at its return\n"
+            << "    bmtrace             read and compare capture files: info, ticks, diff (.bmtrace), bytes (.bmdump)\n"
             << "    shot                screenshot of a saved state\n"
             << "    tiles               the screen as text: tile numbers on both scroll planes\n"
             << "    montage             contact sheet of screenshots\n"
@@ -705,14 +721,64 @@ int cmd_play(std::vector<std::string> rest) {
                   O({"--no-shots"}, "no_shots", "no screenshots", false),
                   O({"--no-trace"}, "no_trace", "don't record the trace (faster)", false),
                   O({"--inputs"}, "inputs", "play this input log first: JSON [[mask, frames], ...], as in a state's header", true, false, "FILE"),
+                  O({"--pokes"}, "pokes", "redo these route pokes at their frames: JSON [[frame, addr, size, value], ...], as in a state's header", true, false, "FILE"),
                   O({"--until"}, "until", "after the sequences, play --each until this RAM condition holds (repeatable: any one stops): ADDR[.w|.l]OP VALUE, e.g. 4186==0", true, true, "COND"),
                   O({"--each"}, "each", "what to play between checks of --until (default: w1)", true, false, "SEQ"),
                   O({"--max"}, "max", "give up --until after this many frames (default 18000)")};
     } else if (sub == "script") {
-        p.help = "play a route file (docs/play.md, \"Routes\"): from, seq, each, max, until, expect, save, shot";
+        p.help = "play a route file (docs/play.md, \"Routes\"): from, seq, each, max, until, expect, poke, save, shot";
         p.pos = {P("rom"), P("route")};
         p.opts = {O({"--dir"}, "dir", "run directory (default: play)"), O({"--scale"}, "scale", "screenshot scale (default 2)"),
                   O({"--no-trace"}, "no_trace", "don't record the trace", false)};
+    } else if (sub == "capture") {
+        p.help = "play a route file as `script` does and write one record per logic tick to OUT (docs/play.md, \"Capture\"):\n"
+                 "a tick is each arrival at --tick-pc; a record holds the CRC-32 of each region of --regions, the raw\n"
+                 "fields at --lever / --rtc-addr / --seeds / --counter, and the sound command bytes sent during the tick";
+        p.pos = {P("rom"), P("route")};
+        p.opts = {O({"--regions"}, "regions", "region file: name start end [mask A-B ...] [rep first length stride count], hex", true, false, "FILE"),
+                  O({"--tick-pc"}, "tick_pc", "PC that ends a tick (hex): the record is the state just before it runs", true, false, "PC"),
+                  O({"--reset-pc"}, "reset_pc", "PC of the game's reset (hex): the next record starts a run, tick 0", true, false, "PC"),
+                  O({"--lever"}, "lever", "RAM address of the input byte the game used this tick (hex)", true, false, "ADDR"),
+                  O({"--rtc-addr"}, "rtc_addr", "RAM address of the 7 clock bytes the game read at reset (hex; without it the field is zeros)", true, false, "ADDR"),
+                  O({"--seeds"}, "seeds", "RAM address of the 6 random seed bytes (hex; without it the field is zeros)", true, false, "ADDR"),
+                  O({"--counter"}, "counter", "RAM address of the frame counter the VBlank handler increments (hex)", true, false, "ADDR"),
+                  O({"--counter-width"}, "counter_width", "width of the frame counter: byte, word or long (default long)", true, false, "W"),
+                  O({"--rtc"}, "rtc", "set the clock at boot: YYMMDDhhmmss", true, false, "TIME"),
+                  O({"--raw"}, "raw", "also record these bytes as they are in each record, and leave them out of the region hashes: comma-separated hex addresses and ranges (5D2A-5D2D,574C-574D; repeatable)", true, true, "LIST"),
+                  O({"--dump"}, "dump", "also write full memory 4000-BFFF for ticks A..B of the last run to OUT.bmdump", true, false, "A-B"),
+                  O({"--dump-every"}, "dump_every", "also dump every tick that is a multiple of N (0, N, 2N, ...)", true, false, "N"),
+                  O({"--dump-ticks"}, "dump_ticks", "also dump these ticks: comma-separated, ranges allowed (0,60,120-125)", true, false, "LIST"),
+                  O({"--psg"}, "psg", "log every write to the sound hardware to FILE (text): the sound CPU's to the chip, the main CPU's to the DAC", true, false, "FILE"),
+                  O({"--lines"}, "lines", "log every write to the video registers with its raster line to FILE (text): HBlank effects", true, false, "FILE"),
+                  O({"--lines-range"}, "lines_range", "the addresses --lines watches (hex, default 8000-83FF: registers and palettes)", true, false, "A-B"),
+                  O({"-o", "--output"}, "output", "trace file to write", true, false, "OUT"),
+                  O({"--dir"}, "dir", "run directory for the route's states (default: play)")};
+    } else if (sub == "calls") {
+        p.help = "play a route file as `script` does and record each call of the routine at --pc to OUT (docs/play.md, \"Calls\"):\n"
+                 "registers, the stack bytes above the return address and memory at its entry, registers and memory at\n"
+                 "its matching return (the return address with the stack back above the entry's)";
+        p.pos = {P("rom"), P("route")};
+        p.opts = {O({"--pc"}, "pc", "entry PC of the routine (hex)", true, false, "PC"),
+                  O({"--max"}, "max", "record at most N calls (default 100)", true, false, "N"),
+                  O({"--stack"}, "stack", "stack bytes above the return address to keep (default 16)", true, false, "N"),
+                  O({"--mem"}, "mem", "memory to keep at entry and return (hex, default 4000-BFFF)", true, false, "A-B"),
+                  O({"--rtc"}, "rtc", "set the clock at boot: YYMMDDhhmmss", true, false, "TIME"),
+                  O({"-o", "--output"}, "output", "calls file to write", true, false, "OUT"),
+                  O({"--dir"}, "dir", "run directory for the route's states (default: play)")};
+    } else if (sub == "bmtrace") {
+        p.help = "read play capture's files (docs/play.md, \"Reading captures\"):\n"
+                 "  info FILE.bmtrace        records, runs, lag ticks, sound events, VBlanks per tick, XSPs\n"
+                 "  ticks FILE.bmtrace       one line per record (--first, --count)\n"
+                 "  diff A.bmtrace B.bmtrace the first differing record of each region and raw field\n"
+                 "  bytes A.bmdump B.bmdump  the bytes of one tick (--tick) that differ, named with --names";
+        p.pos = {P("what"), P("file", '+')};
+        p.opts = {O({"--first"}, "first", "ticks: the first record to print (default 0)", true, false, "N"),
+                  O({"--count"}, "count", "ticks: how many records (default 40)", true, false, "N"),
+                  O({"--tick"}, "tick", "bytes: the tick to compare", true, false, "N"),
+                  O({"--range"}, "range", "bytes: addresses to compare (hex A-B; default all of the dump)", true, false, "A-B"),
+                  O({"--region"}, "region", "bytes: compare this region of --regions", true, false, "NAME"),
+                  O({"--regions"}, "regions", "bytes: the region file the capture used", true, false, "FILE"),
+                  O({"--names"}, "names", "bytes: RAM names (NAME equ ADDR or ADDR NAME lines) to label addresses", true, false, "FILE")};
     } else if (sub == "shot") {
         p.help = "screenshot of a saved state (the frame after it, nothing pressed; the state is not changed)";
         p.pos = {P("rom"), P("state")};
@@ -727,10 +793,12 @@ int cmd_play(std::vector<std::string> rest) {
         p.pos = {P("png", '+')};
         p.opts = {O({"-o", "--output"}, "output", "PNG (default: montage.png)"), O({"--cols"}, "cols", "images per row (default 4)")};
     } else if (sub == "trace") {
-        p.help = "report on the merged trace of the runs in DIR; --addr: who read and wrote that work RAM";
+        p.help = "report on the merged trace of the runs in DIR; --addr: who read and wrote that work RAM; --regs: register widths seen per instruction";
         p.pos = {P("rom")};
         p.opts = {O({"--dir"}, "dir", "run directory (default: play)"),
                   O({"--addr"}, "addr", "work RAM address or range (4186, 5740-5770): readers and writers per address", true, false, "A[-B]"),
+                  O({"--regs"}, "regs", "register profile of the instructions at these PCs (a range: 200100-2001FF): XWA..XIZ before/after, AND and OR over every run", true, false, "A[-B]"),
+                  O({"--regs-tsv"}, "regs_tsv", "write the register profile as TSV to FILE (every PC, or those of --regs)", true, false, "FILE"),
                   O({"--sym"}, "sym", "symbol file (ADDR NAME lines, as unitron asm --sym writes): show PCs as name+offset"),
                   O({"--unnamed"}, "unnamed", "what is left to name: work RAM the game used that FILE (NAME equ ADDR lines, e.g. ram/wram.inc, or ADDR NAME lines) has no name for", true, false, "FILE")};
     } else if (sub == "hints") {
@@ -739,7 +807,7 @@ int cmd_play(std::vector<std::string> rest) {
         p.opts = {O({"--dir"}, "dir", "run directory (default: play)"), O({"-o", "--output"}, "output", "hints file (default: stdout)"),
                   O({"--executed"}, "executed", "also write every executed instruction address here (for dis --executed)")};
     } else {
-        std::cerr << PLAY_USAGE << "unitron play: error: argument pcmd: invalid choice: '" << sub << "' (choose from run, script, shot, tiles, montage, trace, hints)\n";
+        std::cerr << PLAY_USAGE << "unitron play: error: argument pcmd: invalid choice: '" << sub << "' (choose from run, script, capture, calls, bmtrace, shot, tiles, montage, trace, hints)\n";
         return 2;
     }
     try {
@@ -748,6 +816,67 @@ int cmd_play(std::vector<std::string> rest) {
             std::vector<Bytes> ims;
             for (auto& f : a.all("png")) ims.push_back(read_bytes(f));
             write_bytes(a.get("output", "montage.png"), pl::montage_png(ims, std::stoi(a.get("cols", "4"))));
+            return 0;
+        }
+        if (sub == "bmtrace") {
+            const std::string what = a.get("what");
+            const auto& files = a.all("file");
+            auto dec = [&](const char* k, const char* flag, uint32_t def) {
+                if (!a.has(k)) return def;
+                const std::string v = a.get(k);
+                if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != std::string::npos)
+                    p.fail(std::string("argument ") + flag + ": not a decimal number: '" + v + "'");
+                return static_cast<uint32_t>(std::stoul(v));
+            };
+            auto need = [&](size_t n) {
+                if (files.size() != n) p.fail("bmtrace " + what + ": " + std::to_string(n) + (n == 1 ? " file" : " files"));
+            };
+            auto trace = [&](const std::string& f) { return pl::read_bmtrace(read_bytes(f), f); };
+            if (what == "info") {
+                need(1);
+                std::cout << pl::bmtrace_info(trace(files[0]), files[0]);
+            } else if (what == "ticks") {
+                need(1);
+                std::cout << pl::bmtrace_ticks(trace(files[0]), dec("first", "--first", 0), dec("count", "--count", 40));
+            } else if (what == "diff") {
+                need(2);
+                std::cout << pl::bmtrace_diff(trace(files[0]), trace(files[1]));
+            } else if (what == "bytes") {
+                need(2);
+                if (!a.has("tick")) p.fail("argument --tick is required");
+                pl::DumpFile da = pl::read_bmdump(read_bytes(files[0]), files[0]), db = pl::read_bmdump(read_bytes(files[1]), files[1]);
+                uint32_t lo = da.base, hi = da.base + da.size - 1;
+                if (a.has("range")) {
+                    const std::string r = a.get("range");
+                    const size_t dash = r.find('-');
+                    auto hx = [&](const std::string& x) {
+                        if (x.empty() || x.size() > 6 || x.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+                            p.fail("argument --range: A-B, hex");
+                        return static_cast<uint32_t>(std::stoul(x, nullptr, 16));
+                    };
+                    lo = hx(r.substr(0, dash));
+                    hi = dash == std::string::npos ? lo : hx(r.substr(dash + 1));
+                } else if (a.has("region")) {
+                    if (!a.has("regions")) p.fail("argument --region needs --regions");
+                    Bytes rt = read_bytes(a.get("regions"));
+                    bool found = false;
+                    for (auto& r : pl::parse_regions(std::string(rt.begin(), rt.end())))
+                        if (r.name == a.get("region")) {
+                            lo = r.start;
+                            hi = r.end;
+                            found = true;
+                        }
+                    if (!found) throw std::runtime_error("no region " + a.get("region") + " in " + a.get("regions"));
+                }
+                std::map<uint32_t, std::string> names;
+                if (a.has("names")) {
+                    Bytes nb = read_bytes(a.get("names"));
+                    names = pl::read_names(std::string(nb.begin(), nb.end()));
+                }
+                std::cout << pl::bmdump_bytes(da, db, dec("tick", "--tick", 0), lo, hi, names);
+            } else {
+                p.fail("argument what: info, ticks, diff or bytes, not '" + what + "'");
+            }
             return 0;
         }
         fs::path dir = fs::u8path(a.get("dir", "play"));
@@ -770,6 +899,21 @@ int cmd_play(std::vector<std::string> rest) {
             if (sub == "trace" && a.has("unnamed")) {
                 Bytes nb = read_bytes(a.get("unnamed"));
                 std::cout << pl::unnamed_report(t, pl::read_names(std::string(nb.begin(), nb.end())), syms);
+                return 0;
+            }
+            auto range = [&](const std::string& r, uint32_t& lo, uint32_t& hi) {
+                size_t dash = r.find('-');
+                lo = static_cast<uint32_t>(std::stoul(r.substr(0, dash), nullptr, 16));
+                hi = dash == std::string::npos ? lo : static_cast<uint32_t>(std::stoul(r.substr(dash + 1), nullptr, 16));
+            };
+            if (sub == "trace" && (a.has("regs") || a.has("regs_tsv"))) {
+                uint32_t lo = 0, hi = 0xFFFFFFFFu;
+                if (a.has("regs")) range(a.get("regs"), lo, hi);
+                if (a.has("regs_tsv")) {
+                    std::string s = pl::regs_tsv(t, lo, hi);
+                    write_bytes(a.get("regs_tsv"), Bytes(s.begin(), s.end()));
+                }
+                if (a.has("regs")) std::cout << pl::regs_report(t, lo, hi, syms);
                 return 0;
             }
             if (sub == "trace" && a.has("addr")) {
@@ -820,7 +964,115 @@ int cmd_play(std::vector<std::string> rest) {
                 for (size_t k = 0; k < cov.size(); k++) cov[k] |= old[k];
             write_bytes(cf.u8string(), cov);
         };
-        if (sub == "script") {
+        if (sub == "script" || sub == "capture" || sub == "calls") {
+            const bool tracing = sub == "script" && !a.has("no_trace");
+            std::unique_ptr<pl::Watcher> cap;
+            pl::Capture* capture = nullptr;
+            pl::Calls* calls = nullptr;
+            std::optional<pl::RtcBcd> boot_rtc;
+            if (sub == "capture") {
+                for (const char* need : {"regions", "tick_pc", "reset_pc", "lever", "counter", "output"})
+                    if (!a.has(need)) p.fail(std::string("argument --") + need + " is required");
+                auto hexarg = [&](const char* k) { return static_cast<uint32_t>(std::stoul(a.get(k), nullptr, 16)); };
+                pl::CaptureConfig cfg;
+                Bytes rt = read_bytes(a.get("regions"));
+                cfg.regions = pl::parse_regions(std::string(rt.begin(), rt.end()));
+                cfg.tick_pc = hexarg("tick_pc");
+                cfg.reset_pc = hexarg("reset_pc");
+                cfg.lever_addr = hexarg("lever");
+                if (a.has("rtc_addr")) cfg.rtc_addr = hexarg("rtc_addr");
+                if (a.has("seeds")) cfg.seeds_addr = hexarg("seeds");
+                cfg.counter_addr = hexarg("counter");
+                if (a.has("counter_width")) {
+                    try {
+                        cfg.counter_width = pl::parse_counter_width(a.get("counter_width"));
+                    } catch (std::exception& e) {
+                        p.fail(std::string("argument ") + e.what());
+                    }
+                }
+                for (auto& l : a.all("raw")) {
+                    try {
+                        for (auto& r : pl::parse_raw_list(l)) cfg.raw.push_back(r);
+                    } catch (std::exception& e) {
+                        p.fail(std::string("argument ") + e.what());
+                    }
+                }
+                cfg.out_path = a.get("output");
+                cfg.rom_sha1 = unitron::sha1_hex(rom);
+                cfg.source = "unitron play capture";
+                try {
+                    if (a.has("dump")) {
+                        auto r = pl::parse_tick_list(a.get("dump"));
+                        if (r.size() != 1 || a.get("dump").find('-') == std::string::npos) p.fail("argument --dump: A-B");
+                        cfg.dump.ranges.push_back(r[0]);
+                    }
+                    if (a.has("dump_ticks"))
+                        for (auto& r : pl::parse_tick_list(a.get("dump_ticks"))) cfg.dump.ranges.push_back(r);
+                } catch (std::exception& e) {
+                    p.fail(std::string("argument --dump/--dump-ticks: ") + e.what());
+                }
+                if (a.has("dump_every")) {
+                    const std::string n = a.get("dump_every");
+                    if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos || n.size() > 9 || std::stoul(n) == 0)
+                        p.fail("argument --dump-every: a tick count, 1 or more");
+                    cfg.dump.every = static_cast<uint32_t>(std::stoul(n));
+                }
+                if (cfg.dump.any()) cfg.dump_path = cfg.out_path + ".bmdump";
+                if (a.has("psg")) cfg.psg_path = a.get("psg");
+                if (a.has("lines")) cfg.lines_path = a.get("lines");
+                if (a.has("lines_range")) {
+                    const std::string r = a.get("lines_range");
+                    const size_t dash = r.find('-');
+                    auto hx = [&](const std::string& x) {
+                        if (x.empty() || x.size() > 6 || x.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+                            p.fail("argument --lines-range: A-B, hex");
+                        return static_cast<uint32_t>(std::stoul(x, nullptr, 16));
+                    };
+                    if (dash == std::string::npos) p.fail("argument --lines-range: A-B, hex");
+                    cfg.lines_lo = hx(r.substr(0, dash));
+                    cfg.lines_hi = hx(r.substr(dash + 1));
+                    if (cfg.lines_hi < cfg.lines_lo) p.fail("argument --lines-range: B before A");
+                }
+                if (a.has("rtc")) boot_rtc = pl::parse_rtc(a.get("rtc"));
+                capture = new pl::Capture(std::move(cfg));
+                cap.reset(capture);
+            }
+            if (sub == "calls") {
+                for (const char* need : {"pc", "output"})
+                    if (!a.has(need)) p.fail(std::string("argument --") + need + " is required");
+                auto num = [&](const char* k, const char* flag, int base) {
+                    const std::string v = a.get(k);
+                    const char* digits = base == 16 ? "0123456789abcdefABCDEF" : "0123456789";
+                    if (v.empty() || v.size() > 8 || v.find_first_not_of(digits) != std::string::npos)
+                        p.fail(std::string("argument ") + flag + ": not a " + (base == 16 ? "hex" : "decimal") + " number: '" + v + "'");
+                    return static_cast<uint32_t>(std::stoul(v, nullptr, base));
+                };
+                pl::CallsConfig cfg;
+                cfg.entry_pc = num("pc", "--pc", 16);
+                if (a.has("max")) cfg.max = num("max", "--max", 10);
+                if (cfg.max == 0) p.fail("argument --max: 1 or more");
+                if (a.has("stack")) cfg.stack_bytes = num("stack", "--stack", 10);
+                if (cfg.stack_bytes > 0x1000) p.fail("argument --stack: at most 4096");
+                if (a.has("mem")) {
+                    const std::string r = a.get("mem");
+                    const size_t dash = r.find('-');
+                    auto hx = [&](const std::string& x) {
+                        if (x.empty() || x.size() > 6 || x.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+                            p.fail("argument --mem: A-B, hex");
+                        return static_cast<uint32_t>(std::stoul(x, nullptr, 16));
+                    };
+                    if (dash == std::string::npos) p.fail("argument --mem: A-B, hex");
+                    cfg.mem_lo = hx(r.substr(0, dash));
+                    cfg.mem_hi = hx(r.substr(dash + 1));
+                    if (cfg.mem_hi < cfg.mem_lo) p.fail("argument --mem: B before A");
+                }
+                cfg.out_path = a.get("output");
+                cfg.rom_sha1 = unitron::sha1_hex(rom);
+                cfg.source = "unitron play calls";
+                if (a.has("rtc")) boot_rtc = pl::parse_rtc(a.get("rtc"));
+                calls = new pl::Calls(std::move(cfg));
+                cap.reset(calls);
+            }
             std::string route = a.get("route");
             Bytes src = read_bytes(route);
             std::istringstream in(std::string(src.begin(), src.end()));
@@ -861,7 +1113,11 @@ int cmd_play(std::vector<std::string> rest) {
                         m.reset(pl::load_state(rom, state_path(w[0])));
                     }
                     parent = w[0];
-                    if (!a.has("no_trace")) {
+                    if (cap) {
+                        if (boot_rtc && w[0] == "boot") pl::set_rtc(*m, *boot_rtc);
+                        m->set_capture(cap.get());
+                        if (w[0] != "boot") cap->state_start(*m);
+                    } else if (tracing) {
                         tr.init(rom);
                         m->set_trace(&tr);
                     }
@@ -890,12 +1146,20 @@ int cmd_play(std::vector<std::string> rest) {
                                 throw std::runtime_error(at("expect " + c.text + " failed: value is " + std::to_string(x) + " (frame " + std::to_string(m->frame()) + ")"));
                             }
                     }
+                } else if (cmd == "poke") {
+                    need(cmd);
+                    auto w = words(rest);
+                    if (w.empty()) throw std::runtime_error(at("poke ADDR[.w|.l]=VALUE ..."));
+                    for (auto& x : w) {
+                        pl::Poke pk = pl::parse_poke(x);
+                        m->poke(pk.addr, pk.size, pk.value);
+                    }
                 } else if (cmd == "save") {
                     need(cmd);
                     auto w = words(rest);
                     if (w.size() != 1) throw std::runtime_error(at("save NAME"));
                     m->save(state_path(w[0]), w[0], parent);
-                    merge_run(*m, a.has("no_trace") ? nullptr : &tr);
+                    merge_run(*m, tracing ? &tr : nullptr);
                     std::cout << w[0] << ": frame " << m->frame() << ", faults " << m->faults().size() << "\n";
                     parent = w[0];
                 } else if (cmd == "shot") {
@@ -906,7 +1170,7 @@ int cmd_play(std::vector<std::string> rest) {
                     write_bytes(shot.u8string(), pl::screenshot_png(*m, scale));
                     std::cout << shot.u8string() << "\n";
                 } else {
-                    throw std::runtime_error(at("unknown step '" + cmd + "' (from, seq, each, max, until, expect, save, shot)"));
+                    throw std::runtime_error(at("unknown step '" + cmd + "' (from, seq, each, max, until, expect, poke, save, shot)"));
                 }
             }
             } catch (std::exception& e) {
@@ -917,7 +1181,13 @@ int cmd_play(std::vector<std::string> rest) {
                 }
                 throw;
             }
-            if (m) merge_run(*m, a.has("no_trace") ? nullptr : &tr);
+            if (m) merge_run(*m, tracing ? &tr : nullptr);
+            if (cap && m) {
+                cap->finish(*m);
+                if (capture) std::cout << a.get("output") << ": " << capture->records() << " records, " << capture->resets() << " resets, "
+                                                  << capture->state_starts() << " state starts\n";
+                if (calls) std::cout << a.get("output") << ": " << calls->calls() << " calls, " << calls->returned() << " returned\n";
+            }
             return 0;
         }
         std::string from = a.get("from"), name = a.get("new");
@@ -933,6 +1203,14 @@ int cmd_play(std::vector<std::string> rest) {
         if (!a.has("no_trace")) {
             run_trace.init(rom);
             m->set_trace(&run_trace);
+        }
+        if (a.has("pokes")) {
+            Bytes j = read_bytes(a.get("pokes"));
+            std::vector<pl::Poke> sp;
+            for (auto& r : nlohmann::json::parse(std::string(j.begin(), j.end())))
+                sp.push_back({r.at(0).get<uint64_t>(), r.at(1).get<uint32_t>(), r.at(2).get<int>(), r.at(3).get<uint64_t>()});
+            m->schedule_pokes(sp);
+            m->flush_pokes();
         }
         if (a.has("inputs")) {
             Bytes j = read_bytes(a.get("inputs"));
@@ -1001,10 +1279,10 @@ int cmd_play(std::vector<std::string> rest) {
 }
 
 const char* TOP =
-    "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,play,lsp} ...\n\n"
+    "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,assets,data,play,lsp} ...\n\n"
     "NGPC (TLCS-900/H) toolchain\n\n"
     "positional arguments:\n"
-    "  {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,play,lsp}\n"
+    "  {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,assets,data,play,lsp}\n"
     "    asm                 assemble (and link) asm900 sources into a raw image\n"
     "    mac (preprocess)    run the macro preprocessor only\n"
     "    dis                 disassemble: a listing, or (-o DIR) rebuildable asm900 source\n"
@@ -1013,6 +1291,8 @@ const char* TOP =
     "    text                text file + character map -> asm900 db lines\n"
     "    gfx                 2bpp tiles <-> indexed PNG (plain sheet or map layout); PNG palette -> words\n"
     "    z80                 the Z80 sound CPU: dis, asm, roundtrip (docs/z80.md)\n"
+    "    assets              a game's ROM data as editable files (PNG, palettes, ...) and back (docs/assets.md)\n"
+    "    data                a game's data tables as editable C++, from a data manifest (docs/data.md)\n"
     "    play                play a ROM headlessly to map it: states, inputs, screenshots (docs/play.md)\n"
     "    lsp                 language server for editors (docs/editor.md)\n\n"
     "options:\n  -h, --help            show this help message and exit\n";
@@ -1020,7 +1300,7 @@ const char* TOP =
 int run(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cerr << "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,play,lsp} ...\n"
+        std::cerr << "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,assets,data,play,lsp} ...\n"
                      "unitron: error: the following arguments are required: cmd\n";
         return 2;
     }
@@ -1032,6 +1312,8 @@ int run(int argc, char** argv) {
     std::vector<std::string> rest(args.begin() + 1, args.end());
     if (cmd == "lsp") return cmd_lsp(rest);
     if (cmd == "play") return cmd_play(rest);
+    if (cmd == "assets") return assets::cli(rest, assets::Registry::builtin());
+    if (cmd == "data") return data::cli(rest);
     Parser p;
     p.prog = "unitron " + cmd;
     std::string sub;
@@ -1052,6 +1334,8 @@ int run(int argc, char** argv) {
                   O({"--no-mpp"}, "no_mpp", "skip the macro preprocessor", false),
                   O({"--strict"}, "strict", "enforce asm900's include limits", false),
                   O({"--sym"}, "sym", "write a symbol file (address name)"),
+                  O({"--line-map"}, "line_map", "write where each source line's bytes are: file, line, address, size, kind (tab-separated)",
+                    true, false, "FILE"),
                   O({"-H"}, "intel", "also accept suffixed numbers (1234H, 101B, 17O/17Q, 99D), as asm900 -H", false),
                   O({"-O"}, "optimize", "j/cal: -O1 (default) shortest jr/jrl/jp and calr/call; -O0 always jp/call (asm900 -O)",
                     true, false, "LEVEL"),
@@ -1172,9 +1456,9 @@ int run(int argc, char** argv) {
                       O({"--executed"}, "executed"), O({"--hints"}, "hints")};
         }
     } else {
-        std::cerr << "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,play,lsp} ...\n"
+        std::cerr << "usage: unitron [-h] {asm,mac,preprocess,dis,roundtrip,bin2db,text,gfx,z80,assets,data,play,lsp} ...\n"
                      "unitron: error: argument cmd: invalid choice: '"
-                  << cmd << "' (choose from asm, mac, preprocess, dis, roundtrip, bin2db, text, gfx, z80, play)\n";
+                  << cmd << "' (choose from asm, mac, preprocess, dis, roundtrip, bin2db, text, gfx, z80, assets, data, play)\n";
         return 2;
     }
     if (cmd == "asm")

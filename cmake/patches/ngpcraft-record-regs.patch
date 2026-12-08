@@ -1,0 +1,32 @@
+diff --git a/cpp/include/ngpc_core.h b/cpp/include/ngpc_core.h
+index 20268c7..e669b0d 100644
+--- a/cpp/include/ngpc_core.h
++++ b/cpp/include/ngpc_core.h
+@@ -140,6 +140,9 @@ typedef struct {
+     uint32_t written_regs;    /* bitmask over NGPC_NREG (+ flags at bit 31)    */
+     ngpc_access_t writes[NGPC_MAX_ACCESS];
+     ngpc_access_t reads[NGPC_MAX_ACCESS];
++    /* XWA..XIZ of the current bank before and after the instruction (unitron patch) */
++    uint32_t regs_before[NGPC_XSP];
++    uint32_t regs_after[NGPC_XSP];
+ } ngpc_record_t;
+ 
+ typedef struct {
+diff --git a/cpp/src/core.cpp b/cpp/src/core.cpp
+index 6f06522..4cd37e4 100644
+--- a/cpp/src/core.cpp
++++ b/cpp/src/core.cpp
+@@ -645,7 +645,13 @@ NGPC_API int ngpc_run(ngpc_t* h, uint32_t max_instrs,
+         if (m->coverage_on) m->note_exec(pc_before);
+         const uint32_t sp_before = m->callstack_on ? m->cpu.regs[7] : 0u;
+         m->fetch_window = pc_before;   // fetch bytes read in read8() get the cheap cart cost
++        uint32_t regs_before[NGPC_XSP];
++        if (want_record) std::memcpy(regs_before, m->cpu.regs, sizeof regs_before);
+         const uint8_t st = ngpc::step(*m, rec);
++        if (want_record) {
++            std::memcpy(rec->regs_before, regs_before, sizeof regs_before);
++            std::memcpy(rec->regs_after, m->cpu.regs, sizeof rec->regs_after);
++        }
+         if (m->callstack_on) m->note_control_flow(pc_before, sp_before);
+ 
+         /* User XSP=0x6C00 is the exclusive top of a descending stack. The BIOS

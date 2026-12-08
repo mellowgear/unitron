@@ -1,0 +1,8 @@
+wrote rom.ngp: 0x82 bytes at 0x200000
+round trip (decode, encode, compare with the ROM):
+  bin                   1 exact, 0 differ
+  map                   1 exact, 0 differ
+  palette               1 exact, 0 differ
+  tiles                 3 exact, 0 differ
+files on disk: 6 encoded, 0 differ from the ROM
+all assets round-trip exactly (0 short)

@@ -1,0 +1,10 @@
+wrote rom.ngp: 0x82 bytes at 0x200000
+round trip (decode, encode, compare with the ROM):
+  bin                   1 exact, 0 differ
+  palette               1 exact, 0 differ
+  tiles                 1 exact, 0 differ
+  on disk assets/pals.pal: differs from the ROM (edited?)
+files on disk: 3 encoded, 1 differ from the ROM
+all assets round-trip exactly (0 short)
+  kept assets/old/pals.bin: it differs from the original (edited?), the data is now src/data/pals.cpp
+prune: removed 1 unused file(s), kept 1 that differ from the original

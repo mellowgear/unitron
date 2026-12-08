@@ -242,6 +242,21 @@ unitron play run game.ngp boot title 'w300' 'A w60'
 unitron play montage play/shots/title_*.png -o m.png
 ```
 
+### A game's data as files
+
+`unitron assets` turns a game's graphics, palettes and other data into files to edit (indexed
+PNG sheets, palette text, binaries) and back, from a manifest that says where each piece is and
+what format it has (`docs/assets.md`). A project can add its game's own formats by building a
+small program on unitron's library.
+
+```
+unitron assets extract --manifest assets.json --rom game.ngp     # writes the missing files only
+unitron assets check --manifest assets.json --rom game.ngp       # decode, encode, compare
+```
+
+`unitron data extract` does the same for data tables, writing them as C++ for a program that
+builds the game's data at compile time (`docs/data.md`).
+
 ## Command reference
 
 **`unitron asm`** options:
@@ -259,6 +274,7 @@ unitron play montage play/shots/title_*.png -o m.png
 | `--no-mpp` | skip the macro preprocessor |
 | `--strict` | make asm900's include limits (8 deep, 99 per file) errors instead of warnings |
 | `--sym FILE` | write a symbol file (address and name per line) |
+| `--line-map FILE` | write where every source line's bytes are (below) |
 | `-H` | also accept asm900's suffixed numbers (`1234H`, `101B`, `17O`, `99D`) |
 | `-O0`, `-O1` | how `j`/`cal` choose a jump: `-O1` (default) the shortest form, `-O0` always `jp`/`call` |
 | `-M FILE`, `-MG`, `-MP`, `-MT TARGET` | Make dependency output (below) |
@@ -279,6 +295,20 @@ PRODUCTS := $(filter build/%,$(shell unitron asm src/main.asm -I . -M - -MG))
 game.ngp: src/main.asm
 	unitron asm src/main.asm -I . -o $@ -M build/game.d -MP
 -include build/game.d
+```
+
+**Line map.** `--line-map FILE` writes one tab-separated line per source line that gave bytes
+or a label: `FILE LINE ADDR SIZE KIND`. ADDR is hex (the run address, as in `--sym`), SIZE is
+decimal (0 for a label alone), KIND is `line`, or `include` for an `$include` or `#include` line,
+whose span is everything the included file put in that section. A line whose bytes go to more
+than one place (an include that switches sections) has one line per contiguous span. Lines are
+in section order and, within a section, in source order. A tool that needs to know where each
+line of a source tree went reads this instead of labelling every line and assembling again.
+
+```
+main.asm	6	200000	2	line
+main.asm	8	200003	5	include
+inc.inc	2	200003	3	line
 ```
 
 **`unitron dis` and `unitron roundtrip`** options: `-o DIR` (dis: write source instead of a

@@ -64,6 +64,10 @@ else()
   target_compile_options(unitron_core PRIVATE -Wall -Wextra)
 endif()
 
+# A program can link unitron's library (e.g. a native port's own asset tool: docs/assets.md):
+# add_subdirectory(unitron) or FetchContent, then target_link_libraries(tool PRIVATE unitron::core).
+add_library(unitron::core ALIAS unitron_core)
+
 add_executable(unitron src/main.cpp)
 target_link_libraries(unitron PRIVATE unitron_core)
 if(MINGW)
@@ -72,7 +76,7 @@ endif()
 install(TARGETS unitron RUNTIME DESTINATION bin)
 
 include(CTest)
-if(BUILD_TESTING)
+if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)   # not when another project builds unitron
   file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/cpp/*.cpp)
   add_executable(unitron_tests ${TEST_SOURCES})
   target_link_libraries(unitron_tests PRIVATE unitron_core)
@@ -87,9 +91,11 @@ if(BUILD_TESTING)
   add_test(NAME z80opspace COMMAND unitron_tests z80opspace ${V}/vectors)
   add_test(NAME z80rom COMMAND unitron_tests z80rom ${V}/vectors $<TARGET_FILE:unitron>)
   add_test(NAME z80shift COMMAND unitron_tests z80shift .)
+  add_test(NAME capture COMMAND unitron_tests capture .)
+  add_test(NAME tiles COMMAND unitron_tests tiles .)
   add_test(NAME cart COMMAND unitron_tests cart ${V}/cart $<TARGET_FILE:unitron>)
   # the per-feature CLI cases, one ctest test per folder (tests/README.md)
-  foreach(F asm mpp link lcf dis gfx text bin2db z80 toshiba cli lsp)
+  foreach(F asm mpp link lcf dis gfx text bin2db z80 toshiba cli lsp assets data)
     if(IS_DIRECTORY ${V}/${F})
       add_test(NAME cases-${F} COMMAND unitron_tests cases ${V} $<TARGET_FILE:unitron> ${F})
     endif()

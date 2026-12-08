@@ -266,6 +266,7 @@ SoundInit:
 SoundCommand:
 	ld	(0xBC),A
 	ldb	(0xBA),1
+	ld	(0xA2),A
 	ret
 SoundSetNoise:
 	ld	(SndParams),A
@@ -325,7 +326,7 @@ DrawText.next:
 	ld	(XIY+),WA
 	jr	DrawText.next
 
-d_20064C	section	romdata abs=0x20064C
-	dfb	31156,0xFF
+d_20064F	section	romdata abs=0x20064F
+	dfb	31153,0xFF
 
 	end

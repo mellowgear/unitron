@@ -30,10 +30,10 @@ start:
 	ld	(VEC_SWI3),XWA
 	ei	0
 	call	sub_200590
-	call	sub_2005B6
+	call	sub_2005B9
 	ld	XIX,swp_200564
 	ld	XIY,0x920A
-	call	sub_20063D
+	call	sub_200640
 	ldb	(0x4002),0
 start.1:
 	ld	A,(0x4001)
@@ -92,7 +92,7 @@ swp_2000C1.5:
 swp_2000C1.6:
 	ld	(0x4005),A
 	push	A
-	call	swp_2005B1
+	call	swp_2005B4
 	pop	A
 swp_2000C1.7:
 	ld	A,(0x4005)
@@ -108,7 +108,7 @@ swp_2000C1.7:
 	call	swp_2005AA
 	ld	XIX,dat_200576
 	ld	XIY,0x928E
-	call	sub_20063D
+	call	sub_200640
 	jp	start.1
 swp_2000C1.8:
 	bit	6,(0x4004)
@@ -126,7 +126,7 @@ swp_2000C1.10:
 	ld	RWA2,WA
 	ld	XIX,swp_20057C
 	ld	XIY,0x928A
-	call	sub_20063D
+	call	sub_200640
 	ld	WA,RWA2
 	ld	(0x4100:24),WA
 	ld	A,(0x4004)
@@ -188,7 +188,7 @@ swp_200212:
 
 d_200219	section	romdata abs=0x200219
 dat_200219:
-	db	0x09,0x06,0x20,0x00,0x0A,0x06,0x20,0x00,0x1D,0x06,0x20,0x00
+	db	0x0C,0x06,0x20,0x00,0x0D,0x06,0x20,0x00,0x20,0x06,0x20,0x00
 dat_200225:
 	db	0xF3,0x31,0x00,0x10,0xED,0x56,0xC3,0x76
 	dfb	16,0x00
@@ -282,11 +282,12 @@ sub_200590:
 swp_2005AA:
 	ld	(0xBC),A
 	ldb	(0xBA),1
+	ld	(0xA2),A
 	ret
-swp_2005B1:
+swp_2005B4:
 	ld	(0x70DE),A
 	ret
-sub_2005B6:
+sub_2005B9:
 	ldb	(WBA_H),0
 	ldb	(WBA_V),0
 	ldb	(WSI_H),0xA0
@@ -306,15 +307,15 @@ sub_2005B6:
 	ld	XIZ,SCROLL1_VRAM
 	ld	BC,0x400
 	ld	WA,0
-sub_2005B6.1:
+sub_2005B9.1:
 	ld	(XIZ+),WA
 	dec	1,BC
 	cp	BC,0
-	jr	NZ,sub_2005B6.1
+	jr	NZ,sub_2005B9.1
 	ret
-swp_200609:
+swp_20060C:
 	ret
-swp_20060A:
+swp_20060D:
 	ld	A,(0x4000)
 	srl	4,A
 	and	A,0xF
@@ -322,7 +323,7 @@ swp_20060A:
 	ld	A,0
 	ld	(BG_PAL),WA
 	ret
-swp_20061D:
+swp_200620:
 	ld	A,(0x4000)
 	and	A,0xE
 	srl	1,A
@@ -332,16 +333,16 @@ swp_20061D:
 	ld	A,(XIX+8)
 	ld	(S2SO_V),A
 	ret
-sub_20063D:
+sub_200640:
 	ld	W,0
-sub_20063D.1:
+sub_200640.1:
 	ld	A,(XIX+)
 	cp	A,0xFF
 	ret	Z
 	ld	(XIY+),WA
-	jr	sub_20063D.1
+	jr	sub_200640.1
 
-d_20064C	section	romdata abs=0x20064C
-	dfb	31156,0xFF
+d_20064F	section	romdata abs=0x20064F
+	dfb	31153,0xFF
 
 	end

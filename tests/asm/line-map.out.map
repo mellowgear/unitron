@@ -1,0 +1,9 @@
+main.asm	6	200000	2	line
+main.asm	7	200002	1	line
+main.asm	8	200003	5	include
+inc.inc	2	200003	3	line
+inc.inc	3	200006	2	line
+main.asm	9	200008	6	line
+main.asm	10	20000E	2	line
+main.asm	11	200010	4	line
+main.asm	13	004000	3	line

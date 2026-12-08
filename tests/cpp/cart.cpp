@@ -11,17 +11,28 @@
 //    each source back: each must give the image byte for byte, and no branch or call in it may be
 //    written as a bare number (every target is labelled); roundtrip with and without hints;
 // 4. runs z80 dis (listings, -o with and without hints, assembled back), z80 roundtrip, and the
-//    z80shift check (tests/cpp/z80.cpp) on the Z80 image.
+//    z80shift check (tests/cpp/z80.cpp) on the Z80 image;
+// 5. plays it with play capture, tick PC Main, its frame counter (Frame, a byte with LastFrame after
+//    it) read as a long and as a byte: the long gives lag flags, the byte none; every record's XSP
+//    is STACK_TOP (the main loop runs at the top of the stack); with sparse dumps, --psg (the DAC
+//    write in SoundCommand) and --lines;
+//    reads the files back with play bmtrace (info, ticks, diff, bytes);
+// 6. records the calls of SoundCommand and ReadKeys with play calls;
+// 7. extracts its palette and tiles with assets (a manifest made from the symbol file), checks the
+//    round trip, encodes them back, restores them, and checks asm --line-map on the tiles include.
 // Then it compares with tests/cart/expected/: commands.txt (every command with its exit code,
 // stdout and stderr), files.txt (size and sha256 of the image, the Z80 image and the other
 // generated files, and the z80shift result) and, as full text, every source dis and z80 dis wrote
 // `--write` rewrites expected/ from this build; review `git diff tests/` after.
 // On a difference the work directory is kept and its path printed.
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "hash.hpp"
 #include "testutil.hpp"
@@ -103,6 +114,125 @@ std::string first_diff(const std::string& want, const std::string& got) {
     return "";
 }
 
+// a .bmtrace (docs/play.md, "Capture"): the header and, per record, flags and XSP
+struct TraceSummary {
+    std::string err;
+    int version = 0, counter_width = 0;
+    size_t records = 0, lag = 0, runs = 0, state_starts = 0;
+    std::map<uint32_t, size_t> xsp;   // XSP -> records
+    std::string fields;               // the header's `fields`, as JSON
+    std::string raw = "none";         // version 3: the header's `raw`, as JSON
+    size_t raw_ok = 0;                // records whose two raw bytes equal the counter and lever fields
+};
+// A .bmdump's version (the magic's last byte), header ticks, and whether the size matches them.
+std::string dump_info(const fs::path& p) {
+    Bytes b;
+    if (!read_bytes_opt(p.u8string(), b) || b.size() < 12 || std::memcmp(b.data(), "BMDUMP", 7) != 0) return "not a .bmdump";
+    uint32_t n = uint32_t(b[8] | b[9] << 8 | b[10] << 16 | uint32_t(b[11]) << 24);
+    auto h = nlohmann::json::parse(b.begin() + 12, b.begin() + 12 + n);
+    std::string s = "version " + dec(b[7]) + ", run " + dec(h.value("run", int64_t(0))) + ", ticks";
+    for (auto& t : h["ticks"]) s += " " + dec(t.get<int64_t>());
+    size_t count = h["count"].get<size_t>();
+    s += b.size() - 12 - n == count * 0x8000 && h["xsp"].size() == count ? ", size ok" : ", SIZE WRONG";
+    return s;
+}
+
+// A --psg log: how many writes of each kind, and each DAC write (kind 2) as tick:address=value.
+std::string psg_info(const fs::path& p) {
+    Bytes b;
+    if (!read_bytes_opt(p.u8string(), b)) return "missing";
+    std::map<std::string, int> kinds;
+    std::string dac;
+    for (auto& line : split_on(text_of(b), "\n")) {
+        auto w = split_ws(line);
+        if (w.size() != 6 || w[0][0] == '#') continue;
+        kinds[w[3]]++;
+        if (w[3] == "2") dac += " " + w[1] + ":" + w[4] + "=" + w[5];
+    }
+    std::string s;
+    for (auto& k : kinds) s += "kind " + k.first + " x" + dec(k.second) + ", ";
+    return s + "dac" + dac;
+}
+
+// A --lines log: writes per address (frame tick line cycle pc address value), and the raster lines seen.
+std::string lines_info(const fs::path& p) {
+    Bytes b;
+    if (!read_bytes_opt(p.u8string(), b)) return "missing";
+    std::map<std::string, int> per;
+    int lo = 9999, hi = -1, n = 0;
+    for (auto& line : split_on(text_of(b), "\n")) {
+        auto w = split_ws(line);
+        if (w.size() != 7 || w[0][0] == '#') continue;
+        n++;
+        per[w[5]]++;
+        lo = std::min(lo, std::stoi(w[2]));
+        hi = std::max(hi, std::stoi(w[2]));
+    }
+    std::string s = dec(n) + " writes, lines " + dec(lo) + "-" + dec(hi) + ",";
+    for (auto& k : per) s += " " + k.first + " x" + dec(k.second);
+    return s;
+}
+
+// A .bmcalls file: per call, flags, return PC, XWA and XSP at entry and at return, the stack bytes,
+// and whether the size matches the header.
+std::string calls_info(const fs::path& p) {
+    Bytes b;
+    if (!read_bytes_opt(p.u8string(), b) || b.size() < 12 || std::memcmp(b.data(), "BMCALLS", 7) != 0) return "not a .bmcalls";
+    auto u32 = [&](size_t at) { return uint32_t(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | uint32_t(b[at + 3]) << 24); };
+    uint32_t n = u32(8);
+    auto h = nlohmann::json::parse(b.begin() + 12, b.begin() + 12 + n);
+    size_t count = h["count"], stack = h["stack_bytes"], mem = size_t(h["mem_end"].get<int64_t>() - h["mem_start"].get<int64_t>() + 1);
+    std::string s = "version " + dec(b[7]) + ", " + dec(int64_t(count)) + " calls:";
+    size_t at = 12 + n;
+    for (size_t i = 0; i < count && at + 92 + stack + 2 * mem <= b.size(); i++) {
+        s += " [flags " + dec(u32(at + 4)) + " ret " + hexs(u32(at + 16)) + " in XWA " + hexs(u32(at + 20)) + " XSP " +
+             hexs(u32(at + 48)) + " out XWA " + hexs(u32(at + 56)) + " XSP " + hexs(u32(at + 84)) + " stack ";
+        for (size_t k = 0; k < stack; k++) s += hexs(b[at + 92 + k]);
+        s += "]";
+        at += 92 + stack + 2 * mem;
+    }
+    return s + (at == b.size() ? ", size ok" : ", SIZE WRONG");
+}
+
+TraceSummary read_trace(const fs::path& p) {
+    TraceSummary t;
+    Bytes b;
+    if (!read_bytes_opt(p.u8string(), b) || b.size() < 12 || std::memcmp(b.data(), "BMTRACE", 7) != 0) {
+        t.err = "not a .bmtrace";
+        return t;
+    }
+    t.version = b[7];
+    auto u32 = [&](size_t at) { return uint32_t(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | uint32_t(b[at + 3]) << 24); };
+    uint32_t n = u32(8);
+    auto h = nlohmann::json::parse(b.begin() + 12, b.begin() + 12 + n);
+    t.counter_width = h.value("counter_width", 4);
+    t.fields = h.contains("fields") ? h["fields"].dump() : "none";
+    if (h.value("version", 1) != t.version) t.err = "header version is not the magic's";
+    size_t nreg = h["regions"].size(), fixed = t.version >= 2 ? 32 : 28, nraw = 0;
+    if (h.contains("raw")) {
+        t.raw = h["raw"].dump();
+        for (auto& x : h["raw"]) nraw += x[1].get<size_t>() - x[0].get<size_t>() + 1;
+    }
+    for (size_t at = 12 + n; at < b.size();) {
+        if (b.size() - at < fixed + 4 * nreg) {
+            t.err = "truncated record";
+            break;
+        }
+        uint8_t flags = b[at + 9], nsound = b[at + 27];
+        t.records++;
+        if (flags & 5) t.runs++;   // a reset or a state start
+        if (flags & 4) t.state_starts++;
+        if (flags & 2) t.lag++;
+        if (t.version >= 2) t.xsp[u32(at + 28)]++;
+        if (nraw == 2 && b.size() - at >= fixed + 4 * nreg + 2) {
+            const size_t r = at + fixed + 4 * nreg;
+            if (b[r] == b[at + 23] && b[r + 1] == b[at + 8]) t.raw_ok++;
+        }
+        at += fixed + 4 * nreg + nraw + 2 * size_t(nsound);
+    }
+    return t;
+}
+
 }  // namespace
 
 int test_cart(const std::string& cart_dir, const std::string& exe0, bool write) {
@@ -181,6 +311,154 @@ int test_cart(const std::string& cart_dir, const std::string& exe0, bool write) 
     }
     run({"z80", "roundtrip", "sound.bin"});
     run({"z80", "roundtrip", "sound.bin", "--hints", "sound.hints"});
+    // 5. play capture, the frame counter as a long and as a byte
+    std::string capture_info;
+    {
+        auto sym = read_sym(d / "cart.sym");
+        auto h = [&](const char* name) { return hexs(sym.count(name) ? sym[name] : 0); };
+        write_text((d / "regions.txt").u8string(), "vars " + h("Frame") + " " + h("Saved") + "\n");
+        write_text((d / "cap.route").u8string(), "from boot\nseq w60 A w60 A w30\n");
+        for (auto w : {"long", "byte"}) {
+            // the byte run gives the clock and seed addresses, the long run leaves them out (zeros)
+            std::vector<std::string> args = {"play", "capture", "cart.ngp", "cap.route", "-o", std::string(w) + ".bmtrace",
+                 "--regions", "regions.txt", "--tick-pc", h("Main"), "--reset-pc", h("Start"), "--lever", h("Keys"),
+                 "--counter", h("Frame"), "--counter-width", w, "--dir", "play",
+                 "--dump-ticks", std::string(w) == "byte" ? "3-4,10" : "5-7", "--dump-every", std::string(w) == "byte" ? "100" : "1000"};
+            if (std::string(w) == "byte") args = with(args, {"--rtc-addr", h("Shadow"), "--seeds", h("Shadow"), "--psg", "byte.psg", "--lines", "byte.lines"});
+            run(args);
+            TraceSummary t = read_trace(d / (std::string(w) + ".bmtrace"));
+            capture_info += "capture " + std::string(w) + ": version " + dec(t.version) + ", counter_width " +
+                            dec(t.counter_width) + ", " + dec(int64_t(t.records)) + " records, " + dec(int64_t(t.runs)) +
+                            " runs, " + dec(int64_t(t.lag)) + " lag, xsp";
+            for (auto& x : t.xsp) capture_info += " " + hexs(x.first) + " x" + dec(int64_t(x.second));
+            capture_info += ", fields " + t.fields + "\n";
+            if (std::string(w) == "byte") capture_info += "psg byte: " + psg_info(d / "byte.psg") + "\n";
+            if (std::string(w) == "byte") capture_info += "lines byte: " + lines_info(d / "byte.lines") + "\n";
+            capture_info += "dump " + std::string(w) + ": " + dump_info(d / (std::string(w) + ".bmtrace.bmdump")) + "\n";
+            bool ok = t.err.empty() && t.version == 2 && t.records > 10 && t.xsp.size() == 1 && t.xsp.count(0x6C00) &&
+                      (std::string(w) == "byte" ? t.lag == 0 && t.counter_width == 1 : t.lag > 0 && t.counter_width == 4);
+            if (!ok) {
+                std::cerr << "cart: capture " << w << ": " << (t.err.empty() ? capture_info : t.err) << "\n";
+                bad++;
+            }
+        }
+    }
+
+    // 5b. reading them back: play bmtrace
+    run({"play", "bmtrace", "info", "byte.bmtrace"});
+    run({"play", "bmtrace", "ticks", "byte.bmtrace", "--first", "1", "--count", "3"});
+    run({"play", "bmtrace", "diff", "long.bmtrace", "byte.bmtrace"});
+    run({"play", "bmtrace", "bytes", "long.bmtrace.bmdump", "byte.bmtrace.bmdump", "--tick", "0", "--names", "cart.sym"});
+    // 5c. a capture from a saved state: its first record starts a run (flag bit 2, tick 0)
+    {
+        auto sym = read_sym(d / "cart.sym");
+        auto h = [&](const char* name) { return hexs(sym.count(name) ? sym[name] : 0); };
+        write_text((d / "st.route").u8string(), "from boot\nseq w60\nsave capst\n");
+        write_text((d / "capst.route").u8string(), "from capst\nseq A w30\n");
+        run({"play", "script", "cart.ngp", "st.route", "--dir", "play"});
+        run({"play", "capture", "cart.ngp", "capst.route", "-o", "state.bmtrace", "--regions", "regions.txt", "--tick-pc",
+             h("Main"), "--reset-pc", h("Start"), "--lever", h("Keys"), "--counter", h("Frame"), "--counter-width", "byte",
+             "--dir", "play", "--dump-ticks", "0"});
+        run({"play", "bmtrace", "ticks", "state.bmtrace", "--first", "0", "--count", "2"});
+        TraceSummary t = read_trace(d / "state.bmtrace");
+        capture_info += "capture state: " + dec(int64_t(t.records)) + " records, " + dec(int64_t(t.runs)) + " runs, " +
+                        dec(int64_t(t.state_starts)) + " state starts, " + dec(int64_t(t.lag)) + " lag\n";
+        capture_info += "dump state: " + dump_info(d / "state.bmtrace.bmdump") + "\n";
+        if (!t.err.empty() || t.runs != 1 || t.state_starts != 1 || t.records < 20) {
+            std::cerr << "cart: capture from a state: " << (t.err.empty() ? capture_info : t.err) << "\n";
+            bad++;
+        }
+    }
+    // 5c2. poke: a route writes RAM at a frame; the state carries it (header pokes) and a replay from boot redoes it
+    {
+        write_text((d / "poke.route").u8string(),
+                   "from boot\nseq w20\npoke 5F00.l=0x12345678 5F10=7 5F20.w=0xBEEF\nseq w10\nexpect 5F00.l==0x12345678 5F10==7 5F20.w==0xBEEF\nsave poked\n");
+        write_text((d / "pokes.json").u8string(), "[[20,24320,4,305419896],[20,24336,1,7],[20,24352,2,48879]]");
+        write_text((d / "inputs.json").u8string(), "[[0,20]]");
+        write_text((d / "pokereplay.route").u8string(), "from replayed\nexpect 5F00.l==0x12345678 5F10==7 5F20.w==0xBEEF\n");
+        run({"play", "script", "cart.ngp", "poke.route", "--dir", "play"});
+        run({"play", "run", "cart.ngp", "boot", "replayed", "w10", "--inputs", "inputs.json", "--pokes", "pokes.json", "--dir", "play", "--no-shots", "--no-trace"});
+        run({"play", "script", "cart.ngp", "pokereplay.route", "--dir", "play"});
+        Bytes st;
+        read_bytes_opt((d / "play" / "states" / "poked.state").u8string(), st);
+        std::string s(st.begin(), st.end());
+        if (s.find("\"pokes\":[[20,") == std::string::npos) {
+            std::cerr << "cart: poke: the state's header has no pokes\n";
+            bad++;
+        }
+    }
+    // 5d. raw bytes (--raw): the counter and the lever recorded as they are and left out of the hashes (version 3)
+    {
+        auto sym = read_sym(d / "cart.sym");
+        auto h = [&](const char* name) { return hexs(sym.count(name) ? sym[name] : 0); };
+        run({"play", "capture", "cart.ngp", "capst.route", "-o", "raw.bmtrace", "--regions", "regions.txt", "--tick-pc",
+             h("Main"), "--reset-pc", h("Start"), "--lever", h("Keys"), "--counter", h("Frame"), "--counter-width", "byte",
+             "--dir", "play", "--raw", h("Frame"), "--raw", h("Keys")});
+        run({"play", "bmtrace", "info", "raw.bmtrace"});
+        run({"play", "bmtrace", "ticks", "raw.bmtrace", "--first", "0", "--count", "3"});
+        run({"play", "bmtrace", "diff", "raw.bmtrace", "raw.bmtrace"});
+        TraceSummary t = read_trace(d / "raw.bmtrace");
+        capture_info += "capture raw: version " + dec(t.version) + ", " + dec(int64_t(t.records)) + " records, raw " + t.raw +
+                        ", raw bytes equal to the lever and counter fields in " + dec(int64_t(t.raw_ok)) + "\n";
+        if (!t.err.empty() || t.version != 3 || t.records < 20 || t.raw_ok + 1 < t.records) {
+            std::cerr << "cart: capture with --raw: " << (t.err.empty() ? capture_info : t.err) << "\n";
+            bad++;
+        }
+    }
+    // 6. play calls: SoundCommand (A = the command, from StateTitle) and ReadKeys (every frame, 3 calls)
+    {
+        auto sym = read_sym(d / "cart.sym");
+        auto h = [&](const char* name) { return hexs(sym.count(name) ? sym[name] : 0); };
+        run({"play", "calls", "cart.ngp", "cap.route", "--pc", h("SoundCommand"), "--stack", "4", "--mem", "4000-40FF",
+             "-o", "sound.bmcalls", "--dir", "play"});
+        run({"play", "calls", "cart.ngp", "cap.route", "--pc", h("ReadKeys"), "--max", "3", "--stack", "0", "--mem", "4000-4003",
+             "-o", "keys.bmcalls", "--dir", "play"});
+        capture_info += "calls SoundCommand: " + calls_info(d / "sound.bmcalls") + "\n";
+        capture_info += "calls ReadKeys: " + calls_info(d / "keys.bmcalls") + "\n";
+    }
+
+    // 7. the cartridge's graphics as asset files (docs/assets.md): a manifest from the symbol file,
+    //    extract, the round trip, encode back, restore; and asm --line-map of the build
+    {
+        auto sym = read_sym(d / "cart.sym");
+        Bytes rom;
+        read_bytes_opt((d / "cart.ngp").u8string(), rom);
+        auto at = [&](const char* name) { return "\"0x" + hexs(sym.count(name) ? sym[name] : 0) + "\""; };
+        std::string m = "{\n \"rom\": {\"sha1\": \"" + sha1_hex(rom) + "\", \"base\": \"0x200000\", \"size\": \"0x8000\", \"name\": \"test cartridge\"},\n"
+                        " \"assets\": [\n"
+                        "  {\"name\": \"Header\", \"address\": \"0x200000\", \"size\": 64, \"format\": \"bin\", \"path\": \"assets/header.bin\"},\n"
+                        "  {\"name\": \"Palette\", \"address\": " + at("Palette") + ", \"size\": 8, \"format\": \"palette\", \"path\": \"assets/palette.pal\"},\n"
+                        "  {\"name\": \"Tiles\", \"address\": " + at("Tiles") + ", \"size\": 592, \"format\": \"tiles\", \"path\": \"assets/tiles.png\",\n"
+                        "   \"palette\": [\"Palette\"], \"width\": 8}\n ]\n}\n";
+        write_text((d / "cart-assets.json").u8string(), m);
+        run({"assets", "extract", "--manifest", "cart-assets.json", "--rom", "cart.ngp", "--root", "cartassets"});
+        run({"assets", "check", "--manifest", "cart-assets.json", "--rom", "cart.ngp", "--root", "cartassets"});
+        run({"assets", "encode", "--manifest", "cart-assets.json", "--root", "cartassets", "--out", "cart-assets.cpp",
+             "--namespace", "cart", "--include", "assets_image.hpp"});
+        // the tiles back from the PNG are the tiles.bin the build started from
+        run({"gfx", "frompng", "cartassets/assets/tiles.png", "tiles-back.bin", "--count", "37"});
+        same("tiles.bin", "tiles-back.bin");
+        run({"assets", "restore", "--manifest", "cart-assets.json", "--rom", "cart.ngp", "--root", "cartassets", "assets"});
+        run(with({"asm", "main.asm", "sound.asm", "gfx.asm", "--lcf", "cart.lcf", "-I", data.u8string(), "-o", "cart2.ngp",
+                  "--line-map", "cart.map"}, place));
+        // the $include "tiles.db" line spans the tiles, at Tiles
+        Bytes lm;
+        read_bytes_opt((d / "cart.map").u8string(), lm);
+        std::string found = "no line";
+        size_t n = 0;
+        for (auto& line : split_on(text_of(lm), "\n")) {
+            auto w = split_on(line, "\t");
+            if (w.size() != 5) continue;
+            n++;
+            if (w[0] == "gfx.asm" && w[4] == "include" && w[2] == hexs(sym.count("Tiles") ? sym["Tiles"] : 0, 6))
+                found = "gfx.asm:" + w[1] + " (include) at Tiles, " + w[3] + " bytes";
+        }
+        log += "line map: " + dec(int64_t(n)) + " lines; " + found + "\n";
+        if (found != "gfx.asm:88 (include) at Tiles, 592 bytes") {
+            std::cerr << "cart: the line map has " << found << " for the tiles.db include\n";
+            bad++;
+        }
+    }
 
     std::string files;   // files.txt
     {
@@ -198,11 +476,13 @@ int test_cart(const std::string& cart_dir, const std::string& exe0, bool write) 
         files += "z80shift sound.bin: " + (err.empty() ? info : "FAILED") + "\n";
     }
     // the generated files that are not ours to read line by line, by size and sha256
-    for (auto f : {"cart.ngp", "cart.sym", "sound.bin", "sound.sym", "sound.inc", "sound.db", "tiles.db", "strings.db"}) {
+    for (auto f : {"cart.ngp", "cart.sym", "sound.bin", "sound.sym", "sound.inc", "sound.db", "tiles.db", "strings.db",
+                   "cart.map", "cart-assets.cpp", "cartassets/assets/tiles.png", "cartassets/assets/palette.pal"}) {
         Bytes b;
         bool ok = read_bytes_opt((d / f).u8string(), b);
         files += std::string(f) + " " + (ok ? "size 0x" + hexs(int64_t(b.size())) + " sha256 " + sha256_hex(b) : std::string("missing")) + "\n";
     }
+    files += capture_info;
 
     // compare (or write) expected/
     std::vector<std::pair<std::string, std::string>> outs = {{"commands.txt", log}, {"files.txt", files}};

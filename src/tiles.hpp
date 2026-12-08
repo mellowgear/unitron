@@ -31,6 +31,8 @@ struct Layout {
 };
 
 std::vector<Tile> tiles_to_indices(const Bytes& data);
+// The unitron-layout chunk's text: {"w":W,"rows":R,"pos":[[x,y],...]}.
+std::string layout_json(int64_t w, int64_t rows, const std::vector<std::pair<int64_t, int64_t>>& pos);
 Bytes indices_to_tiles(const std::vector<Tile>& tiles);
 Rgb color(unsigned v);                                   // u16 0x0BGR -> 8-bit RGB
 std::vector<Palette> read_palettes(const Bytes& data);
@@ -73,5 +75,21 @@ Bytes png_indices(const Bytes& file, const std::string& path, uint32_t& width, u
 // The first `colors` PLTE entries as little-endian 0x0BGR words, 4 bits per channel (nearest
 // level, round(c / 17)). Fewer entries than `colors` is an error.
 Bytes png_palette_words(const Bytes& file, const std::string& path, int64_t colors);
+
+// A picture cut into 8x8 cells, kept as its distinct tiles and a map: a cell that equals a tile
+// already kept, or that tile mirrored (horizontally, vertically or both, as a K2GE map entry can
+// flip it), reuses it; any other cell adds a tile. For an encoder that rebuilds a picture's tiles
+// and map from an edited image (the cells' order is the caller's, usually row by row).
+struct MapCell {
+    int64_t tile = 0;
+    bool hflip = false, vflip = false;
+};
+struct TileSet {
+    std::vector<Tile> tiles;
+    std::vector<MapCell> cells;   // one per input cell
+};
+TileSet dedup_tiles(const std::vector<Tile>& cells);
+// The 8x8 cell (cx, cy) of a W-pixel-wide image of one value per byte, each value & 3.
+Tile cell_of(const Bytes& pixels, int64_t width, int64_t cx, int64_t cy);
 
 }  // namespace unitron

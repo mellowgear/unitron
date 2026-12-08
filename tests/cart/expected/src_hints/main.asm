@@ -30,10 +30,10 @@ start:
 	ld	(VEC_SWI3),XWA
 	ei	0
 	call	sub_200590
-	call	sub_2005B6
+	call	sub_2005B9
 	ld	XIX,dat_200564
 	ld	XIY,0x920A
-	call	sub_20063D
+	call	sub_200640
 	ldb	(0x4002),0
 start.1:
 	ld	A,(0x4001)
@@ -108,7 +108,7 @@ StatePlay.4:
 	call	SoundCommand
 	ld	XIX,dat_200576
 	ld	XIY,0x928E
-	call	sub_20063D
+	call	sub_200640
 	jp	start.1
 StatePause:
 	bit	6,(0x4004)
@@ -126,7 +126,7 @@ StateOver:
 	ld	RWA2,WA
 	ld	XIX,dat_20057C
 	ld	XIY,0x928A
-	call	sub_20063D
+	call	sub_200640
 	ld	WA,RWA2
 	ld	(0x4100:24),WA
 	ld	A,(0x4004)
@@ -184,7 +184,7 @@ irq_swi3:
 d_200212	section	romdata abs=0x200212
 	db	0x21,0x10,0x22,0x20,0x23,0x30,0x0E
 dat_200219:
-	dl	code_200609,code_20060A,code_20061D
+	dl	code_20060C,code_20060D,code_200620
 dat_200225:
 	db	0xF3,0x31,0x00,0x10,0xED,0x56,0xC3,0x76
 	dfb	16,0x00
@@ -264,11 +264,12 @@ sub_200590:
 SoundCommand:
 	ld	(0xBC),A
 	ldb	(0xBA),1
+	ld	(0xA2),A
 	ret
 SoundSetNoise:
 	ld	(0x70DE),A
 	ret
-sub_2005B6:
+sub_2005B9:
 	ldb	(WBA_H),0
 	ldb	(WBA_V),0
 	ldb	(WSI_H),0xA0
@@ -288,15 +289,15 @@ sub_2005B6:
 	ld	XIZ,SCROLL1_VRAM
 	ld	BC,0x400
 	ld	WA,0
-sub_2005B6.1:
+sub_2005B9.1:
 	ld	(XIZ+),WA
 	dec	1,BC
 	cp	BC,0
-	jr	NZ,sub_2005B6.1
+	jr	NZ,sub_2005B9.1
 	ret
-code_200609:
+code_20060C:
 	ret
-code_20060A:
+code_20060D:
 	ld	A,(0x4000)
 	srl	4,A
 	and	A,0xF
@@ -304,7 +305,7 @@ code_20060A:
 	ld	A,0
 	ld	(BG_PAL),WA
 	ret
-code_20061D:
+code_200620:
 	ld	A,(0x4000)
 	and	A,0xE
 	srl	1,A
@@ -314,16 +315,16 @@ code_20061D:
 	ld	A,(XIX+8)
 	ld	(S2SO_V),A
 	ret
-sub_20063D:
+sub_200640:
 	ld	W,0
-sub_20063D.1:
+sub_200640.1:
 	ld	A,(XIX+)
 	cp	A,0xFF
 	ret	Z
 	ld	(XIY+),WA
-	jr	sub_20063D.1
+	jr	sub_200640.1
 
-d_20064C	section	romdata abs=0x20064C
-	dfb	31156,0xFF
+d_20064F	section	romdata abs=0x20064F
+	dfb	31153,0xFF
 
 	end

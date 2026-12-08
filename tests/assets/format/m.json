@@ -1,0 +1,3 @@
+{
+ "assets": [{"name": "Blob", "address": "0x200000", "size": 18, "format": "lzss", "path": "assets/blob.bin"}]
+}

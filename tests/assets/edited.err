@@ -1,0 +1,11 @@
+unitron assets: 2 file(s) are no longer used by the manifest:
+  assets/old/blob.bin is no longer used: now src/data/blob.cpp
+  assets/old/pals.bin is no longer used: now src/data/pals.cpp
+  Nothing was deleted, since a file may hold your edits. `unitron assets prune` deletes the ones that are
+  still the original and lists the ones it keeps.
+unitron assets: wrote 2 file(s) under out
+unitron assets: 1 file(s) are no longer used by the manifest:
+  assets/old/pals.bin is no longer used: now src/data/pals.cpp
+  Nothing was deleted, since a file may hold your edits. `unitron assets prune` deletes the ones that are
+  still the original and lists the ones it keeps.
+unitron assets: wrote 1 file(s) under out

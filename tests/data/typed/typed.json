@@ -1,0 +1,29 @@
+{
+ "format": "test-data-manifest",
+ "rom": {"sha1": "fb1ef288fe182eca379ba21c95be49f7fa7394de", "base": 2097152, "name": "the test image"},
+ "charmap": {
+  "chars": [{"key": "a", "code": 1}],
+  "commands": [{"name": "text", "code": null}, {"name": "done", "code": 0}]
+ },
+ "charmaps": {
+  "tiles": {"source": "a charset's tile indexes", "chars": [{"key": "a", "code": 1}, {"key": "b", "code": 2}, {"key": "@", "code": 255}]},
+  "ascii": {"chars": [{"key": "!", "code": 33}, {"key": "A", "code": 65}, {"key": "B", "code": 66}, {"key": "H", "code": 72},
+                      {"key": "i", "code": 105}, {"key": "n", "code": 110}, {"key": "o", "code": 111}]}
+ },
+ "macros": [],
+ "symbols": [{"name": "Prog", "address": 2097152, "defined": true}],
+ "files": [{"path": "typed.cpp", "source": "src/data/typed.asm", "header": []}],
+ "units": [
+  {"name": "Prog", "var": "kProg", "address": 2097152, "size": 26, "file": "typed.cpp", "start_labels": ["Prog"],
+   "items": [
+    {"t": "stmt", "op": "db", "v": ["k:OP_BASE+3", "d", "k:FLAG_A|FLAG_B<<0x1"], "c": "a command"},
+    {"t": "label", "name": "Tiles"},
+    {"t": "text", "kind": "text", "len": 4, "charmap": "tiles"},
+    {"t": "text", "kind": "text", "len": 3, "charmap": "ascii"},
+    {"t": "label", "name": "Units"},
+    {"t": "records", "struct": "UnitsRow", "array": "kUnitsRows", "size": 8,
+     "fields": [{"name": "name", "width": 6, "text": "ascii", "pad": 0}, {"name": "hp", "width": 2, "signed": true}],
+     "rows": [{"v": [null, ["sd"]], "c": "0x00"}, {"v": [null, ["sd"]], "c": "0x01"}]}
+   ]}
+ ]
+}

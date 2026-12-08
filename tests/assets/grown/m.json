@@ -1,0 +1,22 @@
+{
+ "rom": {
+  "base": "0x200000",
+  "name": "test"
+ },
+ "assets": [
+  {
+   "name": "Blob",
+   "address": "0x200000",
+   "size": 18,
+   "format": "bin",
+   "path": "assets/blob.bin"
+  },
+  {
+   "name": "Pals",
+   "address": "0x200012",
+   "size": 16,
+   "format": "palette",
+   "path": "assets/pals.pal"
+  }
+ ]
+}

@@ -25,10 +25,12 @@ SoundInit:
 	ldw	(0xB8),0x5555		; start: the Z80 begins at 0000H
 	ret
 
-; SoundCommand: A = the command byte (sound.z80, SndMain): write it, then raise the Z80's NMI
+; SoundCommand: A = the command byte (sound.z80, SndMain): write it, then raise the Z80's NMI;
+; and the byte to the left DAC (0xA2), a click from the main CPU (play capture --psg, kind 2)
 SoundCommand:
 	ld	(0xBC),A		; an 8-bit address
 	ldb	(0xBA),1
+	ld	(0xA2),A
 	ret
 
 ; SoundSetNoise: A = the noise setting, into the parameter block just past the Z80 image

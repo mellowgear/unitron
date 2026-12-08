@@ -1,0 +1,40 @@
+{
+ "format": "test-data-manifest",
+ "rom": {"sha1": "00000000c31295f2cad5096458d36c5bae0cc220", "base": 2097152, "name": "the test image"},
+ "charmap": {
+  "chars": [{"key": " ", "code": 0}, {"key": "a", "code": 1}, {"key": "b", "code": 2}, {"key": "c", "code": 3}],
+  "commands": [{"name": "text", "code": null}, {"name": "line", "code": 254}, {"name": "done", "code": 255}]
+ },
+ "macros": [{"name": "pair", "params": ["lo", "hi"], "body": [{"param": "lo", "width": 1}, {"param": "hi", "width": 1}]}],
+ "symbols": [
+  {"name": "Ptrs", "address": 2097152, "defined": true},
+  {"name": "Names", "address": 2097168, "defined": true},
+  {"name": "Stats", "address": 2097178, "defined": true}
+ ],
+ "files": [
+  {"path": "ptrs.cpp", "source": "src/data/ptrs.asm", "header": [" Ptrs: addresses and numbers"]},
+  {"path": "text/names.cpp", "source": "src/text/names.asm", "header": []},
+  {"path": "stats.cpp", "source": "src/data/stats.asm", "header": [" Stats: one record per id"],
+   "record": {"struct": "Row", "macro": null, "size": 4, "array": "kStats",
+    "fields": [{"name": "lvl", "width": 1}, {"name": "hp", "width": 1, "signed": true}, {"name": "xp", "width": 2}],
+    "rows": [{"v": [["d"], ["sd"], ["x4"]], "c": "id 0"}, {"v": [["d"], ["sd"], ["hc4"]]}]}}
+ ],
+ "units": [
+  {"name": "Ptrs", "var": "kPtrs", "address": 2097152, "size": 16, "file": "ptrs.cpp", "start_labels": ["Ptrs"],
+   "items": [
+    {"t": "comment", "c": " the other tables"},
+    {"t": "stmt", "op": "dl", "v": ["ref:Names", "ref:Stats+3"]},
+    {"t": "stmt", "op": "db", "v": ["d", "x2", "sd"], "c": "a count, a mask, a step"},
+    {"t": "stmt", "op": "pair", "v": ["x2", "d"]},
+    {"t": "stmt", "op": "dfb", "count": 3, "v": ["d"]}
+   ]},
+  {"name": "Names", "var": "kNames", "address": 2097168, "size": 10, "file": "text/names.cpp", "start_labels": ["Names"],
+   "items": [
+    {"t": "slot", "width": 5, "pad": 255},
+    {"t": "text", "kind": "text", "len": 3, "c": "0"}, {"t": "text", "kind": "done"},
+    {"t": "text", "kind": "text", "len": 1, "c": "1"}, {"t": "text", "kind": "line", "len": 1},
+    {"t": "text", "kind": "done"}
+   ]},
+  {"name": "Stats", "var": "kStatsUnit", "address": 2097178, "size": 8, "file": "stats.cpp", "start_labels": ["Stats"]}
+ ]
+}

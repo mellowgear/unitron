@@ -149,6 +149,17 @@ public:
         int64_t value = 0;
     };
     std::vector<SymDef> symbol_defs();
+    // `asm --line-map`: after assemble(), where each source line's bytes went. One span per run
+    // of consecutive items of one line in one section (an instruction, data, a label: size 0);
+    // an include line (`$include`, `#include`) gets the span of everything it brought in. In
+    // section order, each section's items in source order; addresses are run addresses.
+    struct LineSpan {
+        std::string file;
+        int line = 0;
+        int64_t addr = 0, size = 0;
+        bool include = false;
+    };
+    std::vector<LineSpan> line_map();
     // Place relocatable sections with a Toshiba link command file instead of --place/first fit
     // (docs/lcf.md); its assign statements define symbols that externs can name.
     void set_lcf(const std::string& path) { lcf_path_ = path; }

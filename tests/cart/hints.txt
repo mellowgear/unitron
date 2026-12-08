@@ -11,7 +11,7 @@ code 200174 StateOver
 # called only from the states:
 code 2001B4 AddScore
 code 2005AA SoundCommand
-code 2005B1 SoundSetNoise
+code 2005B4 SoundSetNoise
 # FxTable: the effects' addresses (called through call XHL); dis writes the table as dl and
 # traces the three routines from it (their labels are code_ADDR)
 pointers 200219 200225

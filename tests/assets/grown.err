@@ -1,0 +1,2 @@
+unitron assets: wrote 1 file(s) under out
+unitron assets: assets/blob.bin: encodes to 33 bytes, but Blob has 18 in the ROM's layout: it must fit the room it had there

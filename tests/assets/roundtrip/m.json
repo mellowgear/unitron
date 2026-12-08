@@ -1,0 +1,12 @@
+{
+ "rom": {"base": "0x200000", "name": "test"},
+ "assets": [
+  {"name": "Blob", "address": "0x200000", "size": 18, "format": "bin", "path": "assets/blob.bin"},
+  {"name": "Pals", "address": "0x200012", "size": 16, "format": "palette", "path": "assets/pals.pal"},
+  {"name": "Tiles", "address": "0x200022", "size": 48, "format": "tiles", "path": "assets/gfx/tiles.png", "width": 2},
+  {"name": "Counted", "address": "0x200052", "size": 34, "format": "tiles", "count16": true, "path": "assets/gfx/counted.png", "palette": ["Pals+8"]},
+  {"name": "Map", "address": "0x200074", "size": 14, "format": "map", "path": "assets/map.bin"},
+  {"name": "MapSheet", "address": "0x200022", "size": 48, "format": "tiles", "path": "assets/gfx/mapsheet.png",
+   "palette": ["Pals", {"rgb": ["#FF0000", "#00FF00", "#0000FF", "#000000"]}], "layout": {"map": "Map"}}
+ ]
+}

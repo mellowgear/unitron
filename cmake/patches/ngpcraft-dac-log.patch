@@ -1,0 +1,41 @@
+--- a/cpp/include/ngpc_core.h	2026-12-02 15:19:48
++++ b/cpp/include/ngpc_core.h	2026-12-02 15:19:48
+@@ -472,9 +472,13 @@
+  *     NGPC_APU_WRITE_PORT = the Z80 executed `OUT (n), A`   -> `port` = n
+  *     NGPC_APU_WRITE_MEM  = the Z80 wrote 0x4000..0x7FFF    -> `port` = A15..A8
+  * `cycle` is the machine cycle the write landed on, which is what a mixer needs
+- * to place it in time. */
++ * to place it in time.
++ *     NGPC_APU_WRITE_DAC  = the main CPU (a store or a micro-DMA) wrote a DAC
++ *                           register -> `address` 0xA2 (left) or 0xA3 (right)
++ *                           (unitron patch: the sampled voice, which bypasses the chip) */
+ #define NGPC_APU_WRITE_PORT 0
+ #define NGPC_APU_WRITE_MEM  1
++#define NGPC_APU_WRITE_DAC  2
+ 
+ typedef struct {
+     uint64_t cycle;
+--- a/cpp/src/machine.hpp	2026-12-02 15:19:48
++++ b/cpp/src/machine.hpp	2026-12-02 15:19:48
+@@ -1731,6 +1731,11 @@
+         ++apu_writes;
+         ++z80_port_writes;
+     }
++    /* unitron patch: a main-CPU write to a DAC register, in the same log (not a Z80 port write) */
++    void log_dac_write(uint16_t address, uint8_t value) {
++        apu_log[apu_writes % kApuLogSize] = {total_cycles, address, value, NGPC_APU_WRITE_DAC};
++        ++apu_writes;
++    }
+ 
+     /* --- the CARTRIDGE FLASH CHIPS ------------------------------------------
+      * A cart is TWO flash chips, and the BIOS wants to know what they are before
+--- a/cpp/src/z80.cpp	2026-12-02 15:19:48
++++ b/cpp/src/z80.cpp	2026-12-02 15:19:48
+@@ -881,6 +881,7 @@
+         z80_control_write(m, address, value);
+     } else if (address == kDacLeftRegister || address == kDacRightRegister) {
+         m.apu.write_dac(value, address == kDacLeftRegister);
++        m.log_dac_write(uint16_t(address), value);
+     } else if (address == 0x000050 && (m.serial_link_enabled || m.uart_runs_unplugged)) {
+         /* SC0BUF write == a byte to TRANSMIT on the link. Capture it; serial_tick
+          * puts it on the wire after one baud-time and raises INTTX0. (mem[0x50]
